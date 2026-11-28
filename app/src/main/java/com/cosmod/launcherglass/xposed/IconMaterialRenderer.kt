@@ -19,11 +19,12 @@ object IconMaterialRenderer {
     private data class Key(
         val mask: Bitmap, val contourMask:Bitmap, val glyph: Bitmap, val width: Int, val height: Int,
         val color: Int, val opacity: Int, val hideGlyph: Boolean, val blurred: Boolean,
-        val gradient: Int, val stroke: Int, val shadow: Int, val glyphShade: Int,
+        val gradient: Int, val stroke: Int, val folderRim: Int, val shadow: Int, val glyphShade: Int,
         val glyphStroke: Int, val glyphStrokeWidth: Int, val glyphStrokeBrightness: Int
     )
 
     private class Material(val overlay: Bitmap, val mask: BitmapShader?,val rounding:Float,val maskImage:Bitmap) {
+        val box=GlassGeometry.box(maskImage)
         var wallpaperComposite:Shader?=null
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val matrix = Matrix()
@@ -442,7 +443,7 @@ object IconMaterialRenderer {
         val refracted=if(android.os.Build.VERSION.SDK_INT>=33 && style.kyant!=null) {
             // createShaderEffect() snapshots the shader, so every sampler can
             // share one compiled lens instead of compiling SkSL per icon.
-            LiquidGlassShader.shared()?.update(wallpaper,sampler.material.mask!!,source,sampler.node.width,sampler.node.height,filter,sampler.material.rounding,style,parent?.shader)
+            LiquidGlassShader.shared()?.update(wallpaper,sampler.material.mask!!,source,sampler.node.width,sampler.node.height,filter,sampler.material.rounding,style,parent?.shader,sampler.material.box)
         }else null
         val background=refracted ?: run {
                 // Wrap a shared parent shader before applying this icon's crop.
@@ -604,6 +605,8 @@ object IconMaterialRenderer {
         val key = Key(mask, contourMask, glyph, width, height, color, tintAlpha, hideGlyph, blurred,
             if(volume)PrefsHelper.gradientOpacity else 0,
             if (!hideGlyph && PrefsHelper.iconStroke) PrefsHelper.strokeOpacity else 0,
+            if(style.folderBackdrop==FolderBackdrop.TRANSPARENT && volume)
+                maxOf(42,if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0) else 0,
             if (PrefsHelper.glyphShadow) PrefsHelper.shadowOpacity else 0,
             PrefsHelper.glyphBottomShade,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeOpacity else 0,
@@ -664,6 +667,10 @@ object IconMaterialRenderer {
                 }
             }
             buildOverlay(target, Rect(0, 0, width, height), blurred)
+            if(key.folderRim>0){
+                val rim=GlassGeometry.rim(contourMask,edgeOnly=true,opacity=key.folderRim)
+                target.drawBitmap(rim,null,Rect(0,0,width,height),outputPaint)
+            }
             material = Material(overlay,maskShader,GlassGeometry.rounding(mask),mask)
             cache.put(key, material)
             builds++
@@ -748,7 +755,7 @@ object IconMaterialRenderer {
                         CpuLiquidGlass.shader(wallpaper,mask,width,height,source,material.rounding,style)
                     }else if(android.os.Build.VERSION.SDK_INT>=33 && style.kyant!=null && canvas.isHardwareAccelerated){
                         val lens=material.liquid ?: LiquidGlassShader.create().also {material.liquid=it}
-                        lens?.update(wallpaper,material.mask!!,source,width,height,style.filter,material.rounding,style)
+                        lens?.update(wallpaper,material.mask!!,source,width,height,style.filter,material.rounding,style,box=material.box)
                     }else null
                     if(refracted!=null){
                         material.paint.shader=refracted
@@ -983,11 +990,13 @@ object IconMaterialRenderer {
         // sampler survives the preference transition for one frame.
         if(clearGlass(style))return false
         val scale=toNode.mapRadius(1f).coerceIn(.05f,20f)
-        val screenRadius=com.cosmod.launcherglass.util.LiquidOptics.blurRadius(style.radius.coerceIn(0,50),sampler.screenH,style.liquid)
+        val processing=if(style.folder)FolderSettings.processingFor(style) else null
+        val screenRadius=com.cosmod.launcherglass.util.LiquidOptics.blurRadius(style.radius.coerceIn(0,50),
+            sampler.screenH,processing?.liquid ?: style.liquid)
         val radius=kotlin.math.round(screenRadius*scale*4f)/4f
         val edge=minOf(w,h).toFloat()
         val liquid=style.kyant!=null && material.mask!=null
-        val lens=if(liquid)minOf(edge*.15f*maxOf(style.distortion/50f,.2f),edge*.5f)else 0f
+        val lens=style.kyant?.takeIf {liquid}?.let {it.amount(edge)*1.8f} ?: 0f
         val margin=kotlin.math.round(1.5f*radius+lens+2f).toInt().coerceIn(4,256)
         val wrapperW=w+2*margin
         val wrapperH=h+2*margin
@@ -998,7 +1007,6 @@ object IconMaterialRenderer {
         if(wallpaper.isRecycled || wallpaper.width<=0 || wallpaper.height<=0)return false
 
         // Scene: launcher layers below the DragView, mapped into plate space.
-        val processing=if(style.folder)FolderSettings.processingFor(style) else null
         val vibrancy=processing?.vibrancy ?: PrefsHelper.blurVibrancy
         val lightening=processing?.lightening ?: PrefsHelper.blurLightening
         val blurKey=listOf<Any?>(radius,vibrancy,lightening,style.finish.transparency)
@@ -1067,7 +1075,7 @@ object IconMaterialRenderer {
         val effectKey=listOf<Any?>(material,w,h,margin,style,liquid)
         if(lift.effectKey!=effectKey){
             val lensEffect=if(liquid)LiquidGlassShader.lifted()?.let {
-                RenderEffect.createRuntimeShaderEffect(it.updateLifted(material.mask!!,w,h,margin.toFloat(),wrapperW,wrapperH,style.filter,material.rounding,style),"backdrop")
+                RenderEffect.createRuntimeShaderEffect(it.updateLifted(material.mask!!,w,h,margin.toFloat(),wrapperW,wrapperH,style.filter,material.rounding,style,material.box),"backdrop")
             } else null
             val effect=lensEffect ?: run {
                 val image=material.maskImage

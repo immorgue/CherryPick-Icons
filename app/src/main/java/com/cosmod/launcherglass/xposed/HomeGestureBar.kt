@@ -16,6 +16,9 @@ import java.util.concurrent.Executors
 internal object HomeGestureBar {
     private const val ACTION="com.cosmod.launcherglass.HOME_GESTURE_BAR"
     private val main=Handler(Looper.getMainLooper())
+    private val broadcastWorker by lazy {
+        Executors.newSingleThreadExecutor {task -> Thread(task,"CherryPick-handle-events").apply {isDaemon=true} }
+    }
     private var activity:WeakReference<Activity>?=null
     private var sent:Boolean?=null
     private var desktop=false
@@ -138,7 +141,13 @@ internal object HomeGestureBar {
         val visible=home || transitioning || !appReady
         if(sent==visible && !force)return
         sent=visible
-        owner.sendBroadcast(Intent(ACTION).setPackage("com.android.systemui").putExtra("desktop",visible))
+        val app=owner.applicationContext
+        val event=Intent(ACTION).setPackage("com.android.systemui").putExtra("desktop",visible)
+        broadcastWorker.execute {
+            runCatching {app.sendBroadcast(event)}.onFailure {
+                com.cosmod.launcherglass.util.GlassLogger.e("HomeGestureBar","Cannot publish home visibility",it)
+            }
+        }
     }
     private fun transitionStarted(){
         transitionId++;transitioning=true;appReady=false

@@ -25,14 +25,17 @@ internal object DesktopDesignerHook {
         HookRuntime.hookAllMethods(launcher,"onResume",object:HookCallback(){
             override fun afterHookedMethod(param:MethodHookParam) {
                 val activity=param.thisObject as? Activity ?: return
-                try {
-                    val pending=activity.contentResolver.call(SettingsProvider.CONTENT_URI,
-                        SettingsProvider.METHOD_CONSUME_DESKTOP,null,null)?.getBoolean("pending")==true
-                    if(pending)activity.window.decorView.post {
-                        if(!activity.isFinishing && !activity.isDestroyed)try {show(activity)}
-                        catch(t:Throwable){GlassLogger.e("DesktopDesigner","Cannot show desktop menu",t)}
-                    }
-                }catch(t:Throwable){GlassLogger.e("DesktopDesigner","Cannot open desktop menu",t)}
+                val app=activity.applicationContext
+                executor.execute {
+                    try {
+                        val pending=app.contentResolver.call(SettingsProvider.CONTENT_URI,
+                            SettingsProvider.METHOD_CONSUME_DESKTOP,null,null)?.getBoolean("pending")==true
+                        if(pending)activity.runOnUiThread {
+                            if(!activity.isFinishing && !activity.isDestroyed)try {show(activity)}
+                            catch(t:Throwable){GlassLogger.e("DesktopDesigner","Cannot show desktop menu",t)}
+                        }
+                    }catch(t:Throwable){GlassLogger.e("DesktopDesigner","Cannot open desktop menu",t)}
+                }
             }
         })
     }

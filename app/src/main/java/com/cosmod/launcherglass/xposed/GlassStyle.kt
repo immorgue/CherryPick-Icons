@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import com.cosmod.launcherglass.ui.SettingsDefaults
 import com.cosmod.launcherglass.ui.SettingsProvider
+import com.cosmod.launcherglass.ui.kyantMaximum
 import com.cosmod.launcherglass.util.AutoIconStyle
 
 enum class FolderBackdrop { OWN, ICON, TRANSPARENT }
@@ -33,11 +34,12 @@ data class KyantOptics @JvmOverloads constructor(val width:Int,val distortion:In
     companion object {
         internal val automatic=KyantOptics(55,350,24,15,100)
         internal fun forAutomaticIcons(bundle: Bundle) =
-            automatic.copy(distortion = AutoIconStyle.value(bundle, AutoIconStyle.REFRACTION))
+            automatic.copy(width=AutoIconStyle.value(bundle,AutoIconStyle.EDGE_WIDTH),
+                distortion=AutoIconStyle.value(bundle,AutoIconStyle.REFRACTION))
         internal fun read(bundle:Bundle?=null,key:(String)->String={it}):KyantOptics {
             fun number(base:String):Int {
                 val default=SettingsDefaults.integer(base)
-                return (bundle?.getInt(key(base),default) ?: default).coerceIn(0,if(base==SettingsProvider.KEY_KYANT_VIBRANCY)400 else 300)
+                return (bundle?.getInt(key(base),default) ?: default).coerceIn(0,kyantMaximum(base))
             }
             return KyantOptics(number(SettingsProvider.KEY_KYANT_WIDTH),number(SettingsProvider.KEY_KYANT_DISTORTION),
                 number(SettingsProvider.KEY_KYANT_HIGHLIGHT),

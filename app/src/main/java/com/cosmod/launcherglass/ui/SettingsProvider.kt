@@ -106,6 +106,7 @@ class SettingsProvider : ContentProvider() {
                     val range = com.cosmod.launcherglass.util.AutoIconStyle.range(key)
                     bundle.putInt(key, prefs.getInt(key, fallback).coerceIn(range))
                 }
+                AutoIconStyle.switches.forEach { (key,fallback) -> bundle.putBoolean(key,prefs.getBoolean(key,fallback)) }
                 for(key in ModuleFeatures.keys)bundle.putBoolean(key,prefs.getBoolean(key,true))
                 // Profiles and older installs can have an enabled scope with missing newer keys.
                 SettingsDefaults.seedOwnGlassSettings(prefs)
@@ -145,6 +146,7 @@ class SettingsProvider : ContentProvider() {
                     bundle.putInt(opacity, prefs.getInt(opacity, SettingsDefaults.integer(opacity)).coerceIn(0, 100))
                 }
                 bundle.putBoolean(KEY_PHOTO_WIDGET_TINT,prefs.getBoolean(KEY_PHOTO_WIDGET_TINT,false))
+                bundle.putBoolean(KEY_PHOTO_WIDGET_WHITE_OPAQUE,prefs.getBoolean(KEY_PHOTO_WIDGET_WHITE_OPAQUE,false))
                 bundle.putInt(KEY_PHOTO_WIDGET_LIQUID_WIDTH,prefs.getInt(KEY_PHOTO_WIDGET_LIQUID_WIDTH,SettingsDefaults.integer(KEY_PHOTO_WIDGET_LIQUID_WIDTH)))
                 bundle.putInt(KEY_PHOTO_WIDGET_LIQUID_DISTORTION,prefs.getInt(KEY_PHOTO_WIDGET_LIQUID_DISTORTION,SettingsDefaults.integer(KEY_PHOTO_WIDGET_LIQUID_DISTORTION)))
                 bundle.putBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED,prefs.getBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED,true))
@@ -224,6 +226,7 @@ class SettingsProvider : ContentProvider() {
                     com.cosmod.launcherglass.util.AutoIconStyle.defaults.keys.forEach { key ->
                         if (b.containsKey(key)) editor.putInt(key, b.getInt(key).coerceIn(com.cosmod.launcherglass.util.AutoIconStyle.range(key)))
                     }
+                    AutoIconStyle.switches.keys.forEach {key -> if(b.containsKey(key))editor.putBoolean(key,b.getBoolean(key))}
                     for(key in ModuleFeatures.keys)if(b.containsKey(key))editor.putBoolean(key,b.getBoolean(key))
                     com.cosmod.launcherglass.util.DesktopSizing.ranges.forEach {(key,range) ->
                         if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(range))
@@ -252,6 +255,7 @@ class SettingsProvider : ContentProvider() {
                     for (key in listOf(KEY_CLOCK_WIDGET_OPACITY, KEY_WEATHER_WIDGET_OPACITY))
                         if (b.containsKey(key)) editor.putInt(key, b.getInt(key).coerceIn(0, 100))
                     if(b.containsKey(KEY_PHOTO_WIDGET_TINT))editor.putBoolean(KEY_PHOTO_WIDGET_TINT,b.getBoolean(KEY_PHOTO_WIDGET_TINT))
+                    if(b.containsKey(KEY_PHOTO_WIDGET_WHITE_OPAQUE))editor.putBoolean(KEY_PHOTO_WIDGET_WHITE_OPAQUE,b.getBoolean(KEY_PHOTO_WIDGET_WHITE_OPAQUE))
                     if(b.containsKey(KEY_PHOTO_WIDGET_LIQUID_WIDTH))editor.putInt(KEY_PHOTO_WIDGET_LIQUID_WIDTH,b.getInt(KEY_PHOTO_WIDGET_LIQUID_WIDTH).coerceIn(0,100))
                     if(b.containsKey(KEY_PHOTO_WIDGET_LIQUID_DISTORTION))editor.putInt(KEY_PHOTO_WIDGET_LIQUID_DISTORTION,b.getInt(KEY_PHOTO_WIDGET_LIQUID_DISTORTION).coerceIn(0,300))
                     if(b.containsKey(KEY_FOLDER_ICONS_BLUR_ENABLED))editor.putBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED,b.getBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED))
@@ -306,7 +310,7 @@ class SettingsProvider : ContentProvider() {
                     if (b.containsKey(KEY_BLUR_MODE)) editor.putInt(KEY_BLUR_MODE, b.getInt(KEY_BLUR_MODE))
                     if (b.containsKey(KEY_BLUR_STYLE)) editor.putInt(KEY_BLUR_STYLE, com.cosmod.launcherglass.util.MaterialMode.normalize(b.getInt(KEY_BLUR_STYLE)))
                     for(key in listOf(KEY_BLUR_QUALITY,KEY_LIQUID_WIDTH))if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,100))
-                    for(key in kyantOpticsKeys)if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,if(key==KEY_KYANT_VIBRANCY)400 else 300))
+                    for(key in kyantOpticsKeys)if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,kyantMaximum(key)))
                     if(b.containsKey(KEY_SWIPE_FPS))editor.putInt(KEY_SWIPE_FPS,b.getInt(KEY_SWIPE_FPS).coerceIn(1,120))
                     if (b.containsKey(KEY_LIVE_FPS)) editor.putInt(KEY_LIVE_FPS, b.getInt(KEY_LIVE_FPS))
                     if (b.containsKey(KEY_IDLE_PAUSE)) editor.putBoolean(KEY_IDLE_PAUSE, b.getBoolean(KEY_IDLE_PAUSE))
@@ -437,6 +441,7 @@ class SettingsProvider : ContentProvider() {
         /** Local UI preference of the settings app; never sent to the launcher or exported in presets. */
         const val KEY_LEGACY_INTERFACE = "ui_legacy_interface"
         const val KEY_PHOTO_WIDGET_TINT = "photo_widget_tint"
+        const val KEY_PHOTO_WIDGET_WHITE_OPAQUE = "photo_widget_white_opaque"
         const val KEY_PHOTO_WIDGET_LIQUID_WIDTH = "photo_widget_liquid_width"
         const val KEY_PHOTO_WIDGET_LIQUID_DISTORTION = "photo_widget_liquid_distortion"
         const val KEY_FOLDER_ICONS_BLUR_ENABLED = "folder_icons_blur_enabled"

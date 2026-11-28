@@ -168,6 +168,15 @@ object GpuWallpaperBlur {
     }
 
     fun fingerprint(source: Bitmap): Long {
+        if(source.config!=Bitmap.Config.HARDWARE){
+            var signature=17L
+            for(y in 0 until 12)for(x in 0 until 12){
+                val sx=(2*x+1)*source.width/24
+                val sy=(2*y+1)*source.height/24
+                signature=signature*31L+(source.getPixel(sx,sy) and 0x00F8F8F8)
+            }
+            return signature
+        }
         val thumbnail = sampleTarget.render(source, 12, 12, 0f)
         try {
             val pixels = thumbnail.copy(Bitmap.Config.ARGB_8888, false) ?: error("Cannot read motion thumbnail")

@@ -21,6 +21,7 @@ internal object ParentBackdrop {
         var lens:LiquidGlassShader?=null
         var colors:RuntimeShader?=null
         var finish:RuntimeShader?=null
+        val box=GlassGeometry.box(mask)
         var frame=-1L
         var frameImage:Bitmap?=null
     }
@@ -101,8 +102,10 @@ internal object ParentBackdrop {
         val white=LinearGradient(0f,0f,1f,0f,Color.WHITE,Color.WHITE,Shader.TileMode.CLAMP)
         val lens=if(Build.VERSION.SDK_INT>=33 && plate.style.kyant!=null && PrefsHelper.gpuEffects) {
             val renderer=plate.lens ?: LiquidGlassShader.create()?.also {plate.lens=it}
-            renderer?.update(image,white,source,w,h,null,
-                (plate.radius/minOf(plate.bounds.width(),plate.bounds.height())).coerceIn(0f,.5f),plate.style)
+            val rounding=if(plate.radius>.001f)
+                (plate.radius/minOf(plate.bounds.width(),plate.bounds.height())).coerceIn(0f,.5f)
+                else GlassGeometry.rounding(plate.mask)
+            renderer?.update(image,white,source,w,h,null,rounding,plate.style,box=plate.box)
         }else null
         var material:Shader=lens ?: GlassGeometry.wallpaperShader(image).apply {
             setLocalMatrix(Matrix().apply {setRectToRect(source,local,Matrix.ScaleToFit.FILL)})

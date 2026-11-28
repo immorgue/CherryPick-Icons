@@ -15,6 +15,7 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
     private var previousWidth=0
     private var previousHeight=0
     private var previousRounding=Float.NaN
+    private var previousBox:GlassGeometry.MaskBox?=null
     private var previousFilter:ColorMatrixColorFilter?=null
     private var filterSet=false
     private var contourImage:Bitmap?=null
@@ -30,7 +31,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             shader.setInputBuffer("contour",contourShader!!)
         }else shader.setInputShader("contour",mask)
     }
-    fun update(wallpaper:Bitmap,mask:Shader,source:RectF,width:Int,height:Int,filter:ColorMatrixColorFilter?,rounding:Float,style:GlassStyle=GlassStyle.icons(),backdropOverride:Shader?=null):Shader {
+    fun update(wallpaper:Bitmap,mask:Shader,source:RectF,width:Int,height:Int,filter:ColorMatrixColorFilter?,rounding:Float,style:GlassStyle=GlassStyle.icons(),backdropOverride:Shader?=null,
+        box:GlassGeometry.MaskBox=GlassGeometry.MaskBox.FULL):Shader {
         contour(style,mask)
         if(backdropOverride!=null){
             shader.setInputShader("backdrop",backdropOverride)
@@ -43,9 +45,9 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         // A shared instance is re-armed completely for each snapshot because
         // the previous caller may have left another sample's state behind.
         if(stateless || previousMask!==mask){shader.setInputShader("mask",mask);previousMask=mask}
-        if(stateless || previousStyle!=style || previousWidth!=width || previousHeight!=height || previousRounding!=rounding){
-            geometry(width,height,rounding,style)
-            previousStyle=style;previousWidth=width;previousHeight=height;previousRounding=rounding
+        if(stateless || previousStyle!=style || previousWidth!=width || previousHeight!=height || previousRounding!=rounding || previousBox!=box){
+            geometry(width,height,rounding,style,box)
+            previousStyle=style;previousWidth=width;previousHeight=height;previousRounding=rounding;previousBox=box
         }
         shader.setFloatUniform("crop",source.left,source.top,source.width(),source.height())
         if(stateless || !filterSet || previousFilter!==filter){
@@ -55,19 +57,21 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         return shader
     }
     /** Lens over a RenderEffect input of [wrapperW]x[wrapperH] whose plate starts at [margin]. */
-    fun updateLifted(mask:Shader,width:Int,height:Int,margin:Float,wrapperW:Int,wrapperH:Int,filter:ColorMatrixColorFilter?,rounding:Float,style:GlassStyle,depthEffect:Boolean=false):RuntimeShader {
+    fun updateLifted(mask:Shader,width:Int,height:Int,margin:Float,wrapperW:Int,wrapperH:Int,filter:ColorMatrixColorFilter?,rounding:Float,style:GlassStyle,
+        box:GlassGeometry.MaskBox=GlassGeometry.MaskBox.FULL,depthEffect:Boolean=false):RuntimeShader {
         contour(style,mask)
         shader.setInputShader("mask",mask)
-        geometry(width,height,rounding,style,depthEffect)
+        geometry(width,height,rounding,style,box,depthEffect)
         shader.setFloatUniform("origin",margin,margin)
         shader.setFloatUniform("limit",wrapperW.toFloat(),wrapperH.toFloat())
         colors(filter)
         return shader
     }
-    private fun geometry(width:Int,height:Int,rounding:Float,style:GlassStyle,depthEffect:Boolean=false){
+    private fun geometry(width:Int,height:Int,rounding:Float,style:GlassStyle,box:GlassGeometry.MaskBox,depthEffect:Boolean=false){
         val edge=minOf(width,height).toFloat()
         shader.setFloatUniform("size",width.toFloat(),height.toFloat())
         shader.setFloatUniform("rounding",rounding)
+        shader.setFloatUniform("shapeBox",box.centerX,box.centerY,box.halfWidth,box.halfHeight)
         shader.setFloatUniform("useContour",if(style.cornerField!=null)1f else 0f)
         shader.setFloatUniform("contourSize",(style.cornerField?.width ?: width).toFloat(),(style.cornerField?.height ?: height).toFloat())
         val kyant=style.kyant
@@ -79,7 +83,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         shader.setFloatUniform("kyantDepth",if(depthEffect)1f else 0f)
     }
     private fun colors(filter:ColorMatrixColorFilter?){
-        val matrix=ColorMatrix();filter?.getColorMatrix(matrix)
+        val matrix=colorMatrix.get()!!
+        if(filter==null)matrix.reset() else filter.getColorMatrix(matrix)
         val m=matrix.array
         shader.setFloatUniform("rowR",m[0],m[1],m[2],m[3])
         shader.setFloatUniform("rowG",m[5],m[6],m[7],m[8])
@@ -87,6 +92,7 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         shader.setFloatUniform("bias",m[4]/255f,m[9]/255f,m[14]/255f)
     }
     companion object {
+        private val colorMatrix=ThreadLocal.withInitial(::ColorMatrix)
         @Volatile private var failed=false
         @Volatile private var liftedFailed=false
         private var sharedLens:LiquidGlassShader?=null
@@ -129,6 +135,7 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             uniform float2 contourSize;
             uniform float2 size;
             uniform float rounding;
+            uniform float4 shapeBox;
             uniform float kyantBand;
             uniform float kyantAmount;
             uniform float kyantLight;
@@ -154,9 +161,10 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                     float distance=-field.b*max(contourSize.x,contourSize.y)*scale;
                     return float3(normal,distance);
                 }
-                float2 center=xy-size*.5;
-                float r=min(size.x,size.y)*clamp(rounding,0.0,.5);
-                float2 q=abs(center)-size*.5+r;
+                float2 halfBox=size*shapeBox.zw;
+                float2 center=xy-size*shapeBox.xy;
+                float r=2.0*min(halfBox.x,halfBox.y)*clamp(rounding,0.0,.5);
+                float2 q=abs(center)-halfBox+r;
                 float2 outside=max(q,float2(0.0));
                 float len=length(outside);
                 float d=len+min(max(q.x,q.y),0.0)-r;
@@ -168,14 +176,16 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                 float t=clamp(1.0+edge.z/max(kyantBand,.5),0.0,1.0);
                 float2 normal=edge.xy;
                 if(kyantDepth>.5){
-                    float2 radial=xy-size*.5;
+                    float2 radial=xy-size*shapeBox.xy;
                     normal+=radial/max(length(radial),.001);
                     normal/=max(length(normal),.001);
                 }
+                float positionX=clamp((xy.x/size.x-shapeBox.x)/shapeBox.z,-1.0,1.0);
+                // The top and bottom bend toward the center as well as inward.
+                normal.x+=positionX*abs(edge.y)*.8;
                 return -normal*(1.0-sqrt(max(0.0,1.0-t*t)))*kyantAmount;
             }
-            half4 shade(half4 sampled,float2 xy,float3 glow,float3 edge) {
-                float4 sampleColor=float4(sampled);
+            half4 shade(half4 sampleColor,half alpha,float3 edge) {
                 if(abs(kyantVibrancy-1.0)>.01){
                     float luminance=dot(sampleColor.rgb,float3(.2126,.7152,.0722));
                     sampleColor.rgb=clamp(mix(float3(luminance),sampleColor.rgb,kyantVibrancy),0.0,1.0);
@@ -187,9 +197,6 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                     color=mix(color,float3(1.0),clamp(light*falloff*kyantLight,0.0,1.0));
                 }
 
-                // The shared contour texture supplies identical edge lighting
-                // in Frosted and Liquid Glass, honoring the contour toggle.
-                half alpha=mask.eval(xy).a;
                 return half4(half3(color)*alpha,alpha);
             }
             float2 kyantDispersionOffset(float3 edge) {
@@ -209,12 +216,14 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             uniform float4 crop;
         """+LENS+"""
             half4 main(float2 xy) {
+                half alpha=mask.eval(xy).a;
+                if(alpha<=half(.0001))return half4(0.0);
                 float3 edge=kyantEdge(xy);
                 float2 uv=(xy+lensOffset(xy,edge))/size;
                 float2 q=crop.xy+uv*crop.zw;
                 if(kyantDispersion>.01)
-                    return shade(dispersed(q,kyantDispersionOffset(edge)*crop.zw/size,float2(-1.0e10),float2(1.0e10)),xy,float3(0.0),edge);
-                return shade(backdrop.eval(q),xy,float3(0.0),edge);
+                    return shade(dispersed(q,kyantDispersionOffset(edge)*crop.zw/size,float2(-1.0e10),float2(1.0e10)),alpha,edge);
+                return shade(backdrop.eval(q),alpha,edge);
             }
         """
         // Lifted variant: "backdrop" is the RenderEffect input of a node that
@@ -227,11 +236,13 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             half4 main(float2 xy) {
                 float2 p=xy-origin;
                 if(p.x<0.0 || p.y<0.0 || p.x>size.x || p.y>size.y)return half4(0.0);
+                half alpha=mask.eval(p).a;
+                if(alpha<=half(.0001))return half4(0.0);
                 float3 edge=kyantEdge(p);
                 float2 q=clamp(origin+p+lensOffset(p,edge),float2(.5),limit-float2(.5));
                 if(kyantDispersion>.01)
-                    return shade(dispersed(q,kyantDispersionOffset(edge),float2(.5),limit-float2(.5)),p,float3(0.0),edge);
-                return shade(backdrop.eval(q),p,float3(0.0),edge);
+                    return shade(dispersed(q,kyantDispersionOffset(edge),float2(.5),limit-float2(.5)),alpha,edge);
+                return shade(backdrop.eval(q),alpha,edge);
             }
         """
     }

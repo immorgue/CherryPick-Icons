@@ -27,5 +27,7 @@
     <string name="ui_auto_folder_tinted">В цвет иконок</string>
     <string name="ui_auto_folder_tinted_hint">Использует текущий цвет и материал иконок.</string>
     <string name="ui_developer_logo_color">Свой цвет логотипа</string>
+    <string name="ui_photo_widget_white_opaque">Сохранять непрозрачность белого</string>
+    <string name="ui_photo_widget_white_opaque_hint">Светлые участки остаются видимыми. Сквозь тёмные видно стекло.</string>
     <string name="ui_auto_icons_theme_hint">Auto выбирает светлый или тёмный вид по обоям. Настройки «Своё» сохраняются отдельно.</string>
 </resources>

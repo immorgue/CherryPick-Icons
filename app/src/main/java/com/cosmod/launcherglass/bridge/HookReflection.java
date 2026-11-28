@@ -5,8 +5,13 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class HookReflection {
-  private static final Map<Class<?>, Map<String, Field>> fields = new ConcurrentHashMap<>();
-  private static final Map<Class<?>, Map<String, Method>> methods = new ConcurrentHashMap<>();
+  private record Signature(String name, boolean exact, List<Class<?>> arguments) {}
+  private static final Map<Class<?>, Map<String, Optional<Field>>> fields = new ConcurrentHashMap<>();
+  private static final Map<Class<?>, Map<Signature, Optional<Method>>> methods = new ConcurrentHashMap<>();
+  private static final Map<Class<?>, Map<List<Class<?>>, Optional<Constructor<?>>>> constructors =
+      new ConcurrentHashMap<>();
+  private static final Map<ClassLoader, Set<String>> missingClasses =
+      Collections.synchronizedMap(new WeakHashMap<>());
   private static final Map<Object, Map<String, Object>> extra =
       Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -19,34 +24,38 @@ public final class HookReflection {
   }
 
   public static Class<?> findClassIfExists(String name, ClassLoader loader) {
+    Set<String> missing = missingClasses.computeIfAbsent(loader, key -> ConcurrentHashMap.newKeySet());
+    if (missing.contains(name)) return null;
     try {
       return Class.forName(name, false, loader);
-    } catch (ClassNotFoundException | LinkageError e) {
+    } catch (ClassNotFoundException e) {
+      missing.add(name);
+      return null;
+    } catch (LinkageError e) {
       return null;
     }
   }
 
   public static Field findField(Class<?> type, String name) {
-    Map<String, Field> cache = fields.computeIfAbsent(type, k -> new ConcurrentHashMap<>());
-    Field f = cache.get(name);
-    if (f != null) return f;
-    for (Class<?> c = type; c != null; c = c.getSuperclass())
-      try {
-        f = c.getDeclaredField(name);
-        f.setAccessible(true);
-        cache.put(name, f);
-        return f;
-      } catch (NoSuchFieldException ignored) {
-      }
+    Field field = findFieldIfExists(type, name);
+    if (field != null) return field;
     throw new IllegalArgumentException("Field " + type.getName() + "." + name);
   }
 
+  private static Optional<Field> lookupField(Class<?> type, String name) {
+    for (Class<?> c = type; c != null; c = c.getSuperclass())
+      try {
+        Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        return Optional.of(f);
+      } catch (NoSuchFieldException ignored) {
+      }
+    return Optional.empty();
+  }
+
   public static Field findFieldIfExists(Class<?> type, String name) {
-    try {
-      return findField(type, name);
-    } catch (IllegalArgumentException e) {
-      return null;
-    }
+    return fields.computeIfAbsent(type, k -> new ConcurrentHashMap<>())
+        .computeIfAbsent(name, k -> lookupField(type, k)).orElse(null);
   }
 
   public static Object getObjectField(Object o, String n) {
@@ -115,17 +124,19 @@ public final class HookReflection {
   }
 
   public static Method findMethodExact(Class<?> c, String n, Class<?>... types) {
-    String key = n + Arrays.toString(types);
-    Map<String, Method> cache = methods.computeIfAbsent(c, k -> new ConcurrentHashMap<>());
-    Method m = cache.get(key);
-    if (m != null) return m;
+    Signature key = new Signature(n, true, Arrays.asList(types.clone()));
+    return methods.computeIfAbsent(c, k -> new ConcurrentHashMap<>())
+        .computeIfAbsent(key, k -> lookupExact(c, n, types))
+        .orElseThrow(() -> new IllegalArgumentException(n + Arrays.toString(types)));
+  }
+
+  private static Optional<Method> lookupExact(Class<?> c, String n, Class<?>[] types) {
     try {
-      m = c.getDeclaredMethod(n, types);
+      Method m = c.getDeclaredMethod(n, types);
       m.setAccessible(true);
-      cache.put(key, m);
-      return m;
+      return Optional.of(m);
     } catch (NoSuchMethodException e) {
-      throw new IllegalArgumentException(key, e);
+      return Optional.empty();
     }
   }
 
@@ -190,10 +201,14 @@ public final class HookReflection {
   }
 
   public static Method findMethodBestMatch(Class<?> type, String name, Class<?>... args) {
-    String key = "best:" + name + Arrays.toString(args);
-    Map<String, Method> cache = methods.computeIfAbsent(type, k -> new ConcurrentHashMap<>());
-    Method hit = cache.get(key);
-    if (hit != null) return hit;
+    Signature key = new Signature(name, false, Arrays.asList(args.clone()));
+    return methods.computeIfAbsent(type, k -> new ConcurrentHashMap<>())
+        .computeIfAbsent(key, k -> lookupBest(type, name, args))
+        .orElseThrow(() -> new IllegalArgumentException(
+            "Method " + type.getName() + "." + name + Arrays.toString(args)));
+  }
+
+  private static Optional<Method> lookupBest(Class<?> type, String name, Class<?>[] args) {
     Method best = null;
     int min = Integer.MAX_VALUE;
     for (Class<?> c = type; c != null; c = c.getSuperclass())
@@ -209,12 +224,9 @@ public final class HookReflection {
           min = s;
         }
       }
-    if (best == null)
-      throw new IllegalArgumentException(
-          "Method " + type.getName() + "." + name + Arrays.toString(args));
+    if (best == null) return Optional.empty();
     best.setAccessible(true);
-    cache.put(key, best);
-    return best;
+    return Optional.of(best);
   }
 
   private static Class<?>[] types(Object[] args) {
@@ -242,22 +254,30 @@ public final class HookReflection {
   }
 
   public static Object newInstance(Class<?> c, Object... args) {
+    Class<?>[] types = types(args);
+    Constructor<?> ctor = constructors.computeIfAbsent(c, k -> new ConcurrentHashMap<>())
+        .computeIfAbsent(Arrays.asList(types), k -> lookupConstructor(c, types))
+        .orElseThrow(() -> new IllegalArgumentException("Constructor " + c.getName()));
+    try {
+      return ctor.newInstance(args);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static Optional<Constructor<?>> lookupConstructor(Class<?> c, Class<?>[] types) {
     Constructor<?> best = null;
     int min = Integer.MAX_VALUE;
     for (Constructor<?> k : c.getDeclaredConstructors()) {
-      int s = score(k.getParameterTypes(), types(args));
+      int s = score(k.getParameterTypes(), types);
       if (s >= 0 && s < min) {
         best = k;
         min = s;
       }
     }
-    if (best == null) throw new IllegalArgumentException("Constructor " + c.getName());
-    try {
-      best.setAccessible(true);
-      return best.newInstance(args);
-    } catch (ReflectiveOperationException e) {
-      throw new IllegalStateException(e);
-    }
+    if (best == null) return Optional.empty();
+    best.setAccessible(true);
+    return Optional.of(best);
   }
 
   public static HookCallback.Unhook findAndHookMethod(Class<?> c, String name, Object... params) {

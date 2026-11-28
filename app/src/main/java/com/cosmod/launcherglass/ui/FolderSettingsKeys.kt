@@ -4,6 +4,12 @@ internal val kyantOpticsKeys=listOf(SettingsProvider.KEY_KYANT_WIDTH,
     SettingsProvider.KEY_KYANT_DISTORTION,SettingsProvider.KEY_KYANT_HIGHLIGHT,
     SettingsProvider.KEY_KYANT_DISPERSION,SettingsProvider.KEY_KYANT_VIBRANCY)
 
+internal fun kyantMaximum(key: String): Int = when(key) {
+    SettingsProvider.KEY_KYANT_DISTORTION -> 450
+    SettingsProvider.KEY_KYANT_VIBRANCY -> 400
+    else -> 300
+}
+
 /**
  * A group of glass keys that a surface (folders, dock) may override.  The
  * scoped key is "<prefix><base>"; while [own] is off the surface inherits the

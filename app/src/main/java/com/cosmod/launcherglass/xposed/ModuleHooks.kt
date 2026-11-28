@@ -5,11 +5,12 @@ import com.cosmod.launcherglass.bridge.HookRuntime
 import com.cosmod.launcherglass.bridge.HookReflection
 import java.lang.reflect.Member
 import java.lang.reflect.Method
+import java.util.function.BooleanSupplier
 import com.cosmod.launcherglass.util.GlassLogger
 
 /** Settings/bootstrap observers stay installed; rendering/animation hooks exist only while enabled. */
 internal object ModuleHooks {
-    private data class Entry(val method:Member,val callback:HookCallback,var handle:HookCallback.Unhook?=null)
+    private data class Entry(val method:Member,val callback:HookCallback,val allowed:BooleanSupplier?,var handle:HookCallback.Unhook?=null)
     private val entries=ArrayList<Entry>()
     @Volatile private var active=false
     val isActive get()=active
@@ -17,17 +18,20 @@ internal object ModuleHooks {
     @Volatile var epoch=0
         private set
     fun hookMethod(method:Method,callback:HookCallback)=hookMember(method,callback)
-    @Synchronized fun hookMember(method:Member,callback:HookCallback){
+    @Synchronized fun hookMember(method:Member,callback:HookCallback,allowed:BooleanSupplier?=null){
         // Abstract launcher APIs have no implementation to intercept. Concrete
         // OEM controllers are registered independently by the callers.
         if(method is Method && java.lang.reflect.Modifier.isAbstract(method.modifiers))return
-        val entry=Entry(method,callback)
+        val entry=Entry(method,callback,allowed)
         if(active)update(entry,true)
         entries.add(entry)
     }
     private fun update(entry:Entry,enabled:Boolean){
         try {
-            if(enabled){if(entry.handle==null)entry.handle=HookRuntime.hookMethod(entry.method,entry.callback)}
+            if(enabled){
+                if(entry.handle==null)entry.handle=entry.allowed?.let {HookRuntime.hookMethod(entry.method,entry.callback,it)}
+                    ?: HookRuntime.hookMethod(entry.method,entry.callback)
+            }
             else {entry.handle?.unhook();entry.handle=null}
         }catch(t:Throwable){GlassLogger.e("Compat","Cannot ${if(enabled)"enable" else "disable"} hook ${entry.method}; remaining hooks continue",t)}
     }

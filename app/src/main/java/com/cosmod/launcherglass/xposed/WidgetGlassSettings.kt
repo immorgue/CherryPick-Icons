@@ -43,13 +43,15 @@ internal object WidgetGlassSettings {
     fun style(base: GlassStyle, kind: WidgetKind, look: Int, tintOpacity: Int, photoWidth: Int, photoDistortion: Int): GlassStyle =
         when (kind) {
             WidgetKind.CLOCK, WidgetKind.WEATHER -> base.copy(opacity = opacity(base.opacity, kind, look, tintOpacity), extendedLens = true)
-            WidgetKind.PHOTO -> if (look >= AutoIconStyle.DEFAULT) base.copy(extendedLens = true)
-                else base.copy(width = photoWidth, distortion = photoDistortion, extendedLens = true)
-            WidgetKind.OTHER -> base.copy(extendedLens = true)
+            WidgetKind.PHOTO -> {
+                val plate=base.copy(opacity=if(base.colorOnly)base.opacity else 0,extendedLens=true)
+                if(look>=AutoIconStyle.DEFAULT)plate else plate.copy(width=photoWidth,distortion=photoDistortion)
+            }
+            WidgetKind.OTHER -> base.copy(opacity=if(base.colorOnly)base.opacity else 0,extendedLens=true)
         }
 
     internal fun opacity(iconOpacity: Int, kind: WidgetKind, look: Int, value: Int): Int {
-        if (look != AutoIconStyle.CLEAR && look != AutoIconStyle.TINTED) return value
+        if (look < AutoIconStyle.DEFAULT) return value
         // Keep the saved slider's range. At its default position it inherits
         // the active preset's tint instead of replacing it with a fixed alpha.
         val center = SettingsDefaults.integer(requireNotNull(kind.opacityKey))

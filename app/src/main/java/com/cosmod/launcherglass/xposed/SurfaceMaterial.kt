@@ -183,8 +183,8 @@ internal object SurfaceMaterial {
                     IconMaterialRenderer.draw(target,rect,shape.mask,emptyGlyph,plateColor,style.opacity*255/100,!decorate,
                         image,source,null,decorate,style,contourMask){out,area,blurred ->
                         if(!blurred)clearPlate(out,area,shape.mask,plateColor,style.opacity*255/100,decorate)
-                        if(decorate && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
-                            out.drawBitmap(GlassGeometry.rim(contourMask,edgeOnly=!drawContour),null,area,Paint(Paint.FILTER_BITMAP_FLAG))
+                        if(decorate && style.folderBackdrop!=FolderBackdrop.TRANSPARENT && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
+                            out.drawBitmap(GlassGeometry.rim(contourMask),null,area,Paint(Paint.FILTER_BITMAP_FLAG))
                     }
                 }finally{target.restoreToCount(saved)}
             })return true
@@ -208,8 +208,8 @@ internal object SurfaceMaterial {
                 IconMaterialRenderer.Binding(view,identity,RectF(footprint),metrics.widthPixels,metrics.heightPixels,alpha=alpha,
                     foreign=ForeignDraw.isForeign(view) || TransitionCapture.renderingSnapshot),decorate,style,contourMask) {target,rect,blurred ->
                 if(!blurred)clearPlate(target,rect,shape.mask,plateColor,style.opacity*255/100,decorate)
-                if(decorate && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
-                    target.drawBitmap(GlassGeometry.rim(contourMask,edgeOnly=!drawContour),null,rect,Paint(Paint.FILTER_BITMAP_FLAG))
+                if(decorate && style.folderBackdrop!=FolderBackdrop.TRANSPARENT && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
+                    target.drawBitmap(GlassGeometry.rim(contourMask),null,rect,Paint(Paint.FILTER_BITMAP_FLAG))
             }
         }finally{canvas.restoreToCount(save)}
         return true

@@ -205,6 +205,7 @@ object SettingsDefaults {
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS to false,
         SettingsProvider.KEY_WEATHER_WIDGET_GLASS to false,
         SettingsProvider.KEY_PHOTO_WIDGET_TINT to false,
+        SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE to false,
         SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED to true,
         SettingsProvider.KEY_BLUR_RADIUS_ENABLED to true,
         SettingsProvider.KEY_BLUR_TONE_ENABLED to true,
@@ -291,10 +292,11 @@ object SettingsDefaults {
         "dock_blur_radius" to 8,"dock_bg_opacity" to 7,"dock_blur_saturation" to 30,
         "dock_blur_vibrancy" to 121,"dock_blur_lightening" to 52,"dock_blur_style" to SettingsProvider.BLUR_STYLE_KYANT)
     /** Only portable module preferences. Device reports, language and migration keys stay local. */
-    fun portable(): Map<String, Any> = (booleans - WallpaperProfiles.ENABLED - SettingsProvider.KEY_BOOT_RESTART - SettingsProvider.KEY_BOOT_RESTART_TOAST - SettingsProvider.KEY_LEGACY_INTERFACE) + integers +
+    fun portable(): Map<String, Any> = (booleans - WallpaperProfiles.ENABLED - SettingsProvider.KEY_BOOT_RESTART - SettingsProvider.KEY_BOOT_RESTART_TOAST - SettingsProvider.KEY_LEGACY_INTERFACE) + AutoIconStyle.switches + integers +
         ScopedSettingsKeys.all.flatMap { scope -> listOf(scope.own to false) +
             scope.booleans.map { scope.key(it) to boolean(it) } + scope.integers.map { scope.key(it) to integer(scope.key(it)) } }
-    fun boolean(key: String): Boolean = if(ScopedSettingsKeys.isOwnKey(key))false else booleans[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::boolean) ?: booleans.getValue(key)
+    fun boolean(key: String): Boolean = if(ScopedSettingsKeys.isOwnKey(key))false else AutoIconStyle.switches[key] ?:
+        booleans[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::boolean) ?: booleans.getValue(key)
     fun integer(key: String): Int = dockDefaults[key] ?: integers[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::integer) ?: integers.getValue(key)
     fun value(key: String): Any = if(ScopedSettingsKeys.isOwnKey(key))false else booleans[key] ?: dockDefaults[key] ?: integers[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::value) ?: integers.getValue(key)
 }

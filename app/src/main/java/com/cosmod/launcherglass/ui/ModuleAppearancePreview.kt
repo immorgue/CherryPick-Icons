@@ -121,6 +121,7 @@ internal class ModuleAppearancePreview(
         val clear=n(Keys.KEY_ICON_APPEARANCE)==0
         val appearance = Bundle().apply {
             AutoIconStyle.defaults.forEach { (key, fallback) -> putInt(key, prefs.getInt(key, fallback)) }
+            AutoIconStyle.switches.forEach { (key, fallback) -> putBoolean(key, prefs.getBoolean(key, fallback)) }
             automaticLook?.let { putInt(AutoIconStyle.ENGINE,1);putInt(AutoIconStyle.LOOK,it) }
         }
         val bundle=Bundle().apply {
@@ -159,7 +160,7 @@ internal class ModuleAppearancePreview(
         if(PrefsHelper.iconPalette.autoLook>=0){
             // Automatic presets do not overwrite or inherit the custom color/blur controls.
             PrefsHelper.blurStyle=AutoIconStyle.materialMode(appearance.getInt(AutoIconStyle.MATERIAL,1),android.os.Build.VERSION.SDK_INT>=33)
-            PrefsHelper.blurRadius=AutoIconStyle.value(appearance,AutoIconStyle.BLUR_RADIUS)
+            PrefsHelper.blurRadius=AutoIconStyle.blurRadius(appearance)
             PrefsHelper.kyant=KyantOptics.forAutomaticIcons(appearance)
             saturation=100
             PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(100,PrefsHelper.iconPalette)
@@ -172,7 +173,8 @@ internal class ModuleAppearancePreview(
         DockSettings.update(bundle)
         iconGlass=GlassStyle.icons().copy(plateColor=PrefsHelper.plateColor(PrefsHelper.iconPalette.background,saturation))
         iconProcessing=ScopedGlassSettings.Processing(iconGlass.radius,PrefsHelper.blurQuality,if(auto)100 else vibrancy,
-            if(auto)50 else lightening,iconGlass.liquid,iconGlass.kyant!=null,iconGlass.finish.transparency)
+            if(auto)AutoIconStyle.blurBrightness(appearance) else lightening,
+            iconGlass.liquid,iconGlass.kyant!=null,iconGlass.finish.transparency)
     }
 
     private fun backdrop(canvas:Canvas,processing:ScopedGlassSettings.Processing):Bitmap? {
@@ -185,8 +187,8 @@ internal class ModuleAppearancePreview(
                 val image=runCatching {prepareWallpaper(request)}.getOrNull()
                 main.post {
                     pending=pending-request
-                    if(image!=null && wallpaper===request.source){
-                        processed=(processed+ (request to image)).entries.takeLastEntries(4)
+                    if(image!=null){
+                        if(wallpaper===request.source)processed=(processed+ (request to image)).entries.takeLastEntries(4)
                         redraw()
                     }
                 }
@@ -328,7 +330,8 @@ internal class ModuleAppearancePreview(
             else ProcessedIcon(glyph, mask, PrefsHelper.iconPalette.background)
         }
         if(icon==null){paint.color=Color.WHITE;canvas.drawBitmap(sample.stock,null,bounds,paint);return}
-        val image=if((materialSample || PrefsHelper.iconPalette.autoLook>=0 || b(Keys.KEY_BLUR_ENABLED)) && !IconMaterialRenderer.clearGlass(iconGlass))backdrop(canvas,iconProcessing)else null
+        val iconBackdrop=if(PrefsHelper.iconPalette.autoLook>=0)b(AutoIconStyle.BACKGROUND) else b(Keys.KEY_BLUR_ENABLED)
+        val image=if((materialSample || iconBackdrop) && !IconMaterialRenderer.clearGlass(iconGlass))backdrop(canvas,iconProcessing)else null
         val source=image?.let {footprint(it,bounds)}
         val plateColor=if(image!=null)PrefsHelper.plateColor(icon.bgColor,saturation)else icon.bgColor
         // Glyph masks supplied by the OS are alpha-only. Apply the active palette
@@ -424,14 +427,16 @@ internal class ModuleAppearancePreview(
         val save=canvas.save()
         try {
             canvas.clipPath(ContinuousCorners.path(Path(), bounds, size * .20f))
-            val alpha = if (enabled && !iconGlass.colorOnly) n(Keys.KEY_PHOTO_WIDGET_OPACITY) / 100f else 1f
+            val alpha = if (enabled && !iconGlass.colorOnly && !b(Keys.KEY_PHOTO_WIDGET_WHITE_OPAQUE))
+                n(Keys.KEY_PHOTO_WIDGET_OPACITY) / 100f else 1f
             val tint = if (enabled && (iconGlass.colorOnly || b(Keys.KEY_PHOTO_WIDGET_TINT)))
                 PrefsHelper.iconPalette.foreground else Color.WHITE
             widgetInk.color = tint
             widgetInk.alpha = (28 * alpha).roundToInt()
             canvas.drawRect(bounds, widgetInk)
             photoPlaceholder.setTint(tint)
-            photoPlaceholder.alpha = (195 * alpha).roundToInt()
+            photoPlaceholder.alpha = if(enabled && !iconGlass.colorOnly && b(Keys.KEY_PHOTO_WIDGET_WHITE_OPAQUE))
+                255 else (195 * alpha).roundToInt()
             val half = size * .19f
             photoPlaceholder.bounds = RectF(bounds.centerX() - half, bounds.centerY() - half,
                 bounds.centerX() + half, bounds.centerY() + half).toRect()
@@ -479,7 +484,7 @@ internal class ModuleAppearancePreview(
         val alpha=style.opacity*255/100
         IconMaterialRenderer.draw(canvas,bounds.toRect(),mask,emptyGlyph,color,alpha,false,image,image?.let {footprint(it,bounds)},style=style){target,rect,blurred ->
             if(!blurred)SurfaceMaterial.clearPlate(target,rect,mask,color,alpha,true)
-            if(PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
+            if(style.folderBackdrop!=FolderBackdrop.TRANSPARENT && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
                 target.drawBitmap(GlassGeometry.rim(mask),null,rect,paint)
         }
     }

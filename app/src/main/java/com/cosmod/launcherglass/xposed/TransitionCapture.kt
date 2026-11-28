@@ -110,14 +110,15 @@ internal object TransitionCapture {
         // A large closed folder is also a composed snapshot, but is not a
         // ShortcutContainer/GridRecyclerView. Capture its page materials via
         // the inherited View.draw entry without changing its native corners.
-        ModuleHooks.findAndHookMethod(View::class.java,"draw",Canvas::class.java,object:HookCallback(){
+        val viewDraw=View::class.java.getDeclaredMethod("draw",Canvas::class.java)
+        ModuleHooks.hookMember(viewDraw,object:HookCallback(){
             override fun beforeHookedMethod(param:MethodHookParam){
                 val view=param.thisObject as? View ?: return
                 if(target.get()!==view || !view.javaClass.name.contains("FolderIcon"))return
                 val canvas=param.args.firstOrNull() as? Canvas ?: return
                 if(drawHardware(view,canvas))param.result=null
             }
-        })
+        },java.util.function.BooleanSupplier {target.get()!=null})
         ModuleHooks.hookAllMethods(BitmapDrawable::class.java,"draw",object:HookCallback(){
             override fun beforeHookedMethod(param:MethodHookParam){
                 val drawable=param.thisObject as? BitmapDrawable ?: return

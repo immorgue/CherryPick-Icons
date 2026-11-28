@@ -85,7 +85,7 @@ internal object MaterialFinish {
         half4 main(float2 xy) {
             half4 c=image.eval(xy);
             float a=float(c.a);
-            if(a<=.00001)return c;
+            if(a<=.0001)return half4(0.0);
             float3 rgb=clamp(float3(c.rgb)/a,0.0,1.0);
             float luma=dot(rgb,float3(.2126,.7152,.0722));
             rgb=(mix(rgb,float3(luma),.12)-.5)*.92+.5;

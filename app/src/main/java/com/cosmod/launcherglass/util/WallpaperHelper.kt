@@ -79,7 +79,7 @@ object WallpaperHelper {
     private val dockOwn=com.cosmod.launcherglass.xposed.DockSettings.let { scope ->
         OwnWallpaper({scope.processing},{scope.needsOwnBackdrop},{PrefsHelper.dockEnabled},"DockMaterial")
     }
-    private val transparentFolder=OwnWallpaper({com.cosmod.launcherglass.xposed.TransparentGlass.processing},
+    private val transparentFolder=OwnWallpaper({com.cosmod.launcherglass.xposed.FolderSettings.transparentProcessing},
         {com.cosmod.launcherglass.xposed.FolderSettings.needsTransparentBackdrop},{PrefsHelper.folderBlurEnabled},"FolderMaterial")
     private fun scoped(own:OwnWallpaper,context:Context?):Bitmap? {
         if(!PrefsHelper.backdropEnabled)return null
@@ -177,7 +177,7 @@ object WallpaperHelper {
         if(folderOwn.active())withOwn(folderOwn,candidate,raw)
         if(dockOwn.active())withOwn(dockOwn,candidate,raw)
         if(transparentFolder.active()){
-            val sameFrame=if(com.cosmod.launcherglass.xposed.DockSettings.auto)
+            val sameFrame=if(com.cosmod.launcherglass.xposed.DockSettings.auto && dockOwn.processing()==transparentFolder.processing())
                 synchronized(dockOwn.candidates){dockOwn.candidates[candidate]} else null
             if(sameFrame!=null)
                 synchronized(transparentFolder.candidates){transparentFolder.candidates[candidate]=sameFrame}
@@ -256,7 +256,7 @@ object WallpaperHelper {
         appContext?.let { getBlurredWallpaper(it) }
     }
 
-    private var sourceRevision = 0L
+    @Volatile private var sourceRevision = 0L
 
     /**
      * Monotonic stamp of the wallpaper content. Surfaces that cache a
@@ -266,7 +266,7 @@ object WallpaperHelper {
     fun stamp(): Long = wallpaperStamp
     @Synchronized fun sourceReady():Boolean = blurredWallpaper?.isRecycled==false && cachedRevision==sourceRevision
 
-    private var cachedRevision = -1L
+    @Volatile private var cachedRevision = -1L
 
     private var retryAfterMs = 0L
 
@@ -608,8 +608,11 @@ object WallpaperHelper {
 
     fun getBlurredWallpaper(context: Context? = null): Bitmap? {
         if(!PrefsHelper.backdropEnabled)return null
+        val ready=blurredWallpaper?.takeUnless {it.isRecycled}
+        val radius=if(PrefsHelper.colorOnly)0 else PrefsHelper.blurRadius.coerceIn(0,50)
+        if(ready!=null && cachedRevision==sourceRevision && cachedBlurRadius==radius)return ready
 
-        val ctx = context ?: appContext ?: return blurredWallpaper
+        val ctx = context ?: appContext ?: return ready
 
         if (appContext == null) appContext = ctx.applicationContext ?: ctx
 

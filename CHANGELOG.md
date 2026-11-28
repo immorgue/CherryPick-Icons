@@ -1,5 +1,21 @@
 # Изменения
 
+## v0.3.255 Beta
+
+### Русский
+
+- Прозрачные папки получили подсветку кромки и общий с иконками радиус размытия в Auto.
+- В Auto вернулись подробные настройки размытия, тона и преломления. Исправлено преломление по краям маски.
+- Фотовиджеты могут сохранять светлые детали непрозрачными.
+- Снижены накладные расходы отрисовки. APK занимает около 19 МиБ.
+
+### English
+
+- Clear folders now have edge highlights and share the icon blur radius in Auto.
+- Restored detailed Auto blur, tone, and refraction controls. Fixed refraction along mask edges.
+- Photo widgets can keep light details opaque.
+- Reduced rendering overhead. The APK is about 19 MiB.
+
 ## v0.3.254 Beta
 
 ### Русский

@@ -41,14 +41,14 @@ data class IconPalette(val custom: Boolean, val background: Int, val foreground:
             val foreground: Int
             if (dark) {
                 background = Color.HSVToColor(floatArrayOf(h, s, .06f + .52f * v))
-                foreground = Color.HSVToColor(floatArrayOf(h, s * .55f, .25f + .65f * v))
+                foreground = Color.WHITE
             } else {
                 background = Color.HSVToColor(floatArrayOf(h, s, .44f + .54f * v))
                 foreground = Color.WHITE
             }
             // Do not counteract these user-controlled tones with automatic
             // contrast correction: it made dark logos bright and light ones dark.
-            return IconPalette(mode == 1, background, foreground, false, h.toInt(), saturation.coerceIn(0,100), !dark)
+            return IconPalette(mode == 1, background, foreground, false, h.toInt(), saturation.coerceIn(0,100), true)
         }
     }
 }

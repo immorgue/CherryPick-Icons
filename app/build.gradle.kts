@@ -11,8 +11,8 @@ android {
         applicationId = "com.cosmod.launcherglass"
         minSdk = 31
         targetSdk = 35
-        versionCode = 554
-        versionName = "0.3.254-dev"
+        versionCode = 555
+        versionName = "0.3.255-dev"
     }
 
     signingConfigs {
@@ -47,6 +47,10 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+
+    packaging {
+        dex.useLegacyPackaging = true
     }
 
     androidResources {

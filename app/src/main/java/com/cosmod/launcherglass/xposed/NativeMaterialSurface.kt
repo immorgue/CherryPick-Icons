@@ -16,8 +16,8 @@ internal class NativeMaterialSurface private constructor(
         if(!control.isValid)return
         val tx=SurfaceControl.Transaction()
         try {
-            HookReflection.callMethod(tx,"hide",control)
-            HookReflection.callMethod(tx,"reparent",control,null)
+            tx.setVisibility(control,false)
+            tx.reparent(control,null)
             tx.apply();shown=false
         }finally{tx.close()}
     }
@@ -26,8 +26,8 @@ internal class NativeMaterialSurface private constructor(
         val impl=HookReflection.callMethod(root,"getViewRootImpl") ?: error("No workspace ViewRoot")
         val tx=SurfaceControl.Transaction()
         try {
-            HookReflection.callMethod(tx,"hide",control)
-            HookReflection.callMethod(tx,"reparent",control,null)
+            tx.setVisibility(control,false)
+            tx.reparent(control,null)
             val result=HookReflection.callMethod(impl,"applyTransactionOnDraw",tx)
             check(result!=false){"Workspace rejected draw transaction"}
             shown=false
@@ -35,23 +35,28 @@ internal class NativeMaterialSurface private constructor(
     }
     fun attach(parent:SurfaceControl){
         val tx=SurfaceControl.Transaction()
-        try {HookReflection.callMethod(tx,"reparent",control,parent);tx.apply()}finally{tx.close()}
+        try {tx.reparent(control,parent);tx.apply()}finally{tx.close()}
     }
     fun show(){
         if(shown)return
         val tx=SurfaceControl.Transaction()
         try {
-            HookReflection.callMethod(tx,"setMatrix",control,canvasWidth.toFloat()/width,0f,0f,canvasHeight.toFloat()/height)
-            HookReflection.callMethod(tx,"setPosition",control,0f,0f)
-            HookReflection.callMethod(tx,"setLayer",control,1)
-            HookReflection.callMethod(tx,"show",control)
+            tx.setScale(control,canvasWidth.toFloat()/width,canvasHeight.toFloat()/height)
+            tx.setPosition(control,0f,0f)
+            tx.setLayer(control,1)
+            tx.setVisibility(control,true)
             tx.apply();shown=true
         }finally{tx.close()}
     }
     fun close(){
         try {
             val tx=SurfaceControl.Transaction()
-            try {if(control.isValid){HookReflection.callMethod(tx,"remove",control);tx.apply()}}finally{tx.close()}
+            try {
+                if(control.isValid){
+                    try {HookReflection.callMethod(tx,"remove",control)}catch(_:IllegalArgumentException){tx.reparent(control,null)}
+                    tx.apply()
+                }
+            }finally{tx.close()}
         }catch(_:Throwable){}
         try{surface.release()}catch(_:Throwable){}
         try{control.release()}catch(_:Throwable){}
@@ -60,8 +65,6 @@ internal class NativeMaterialSurface private constructor(
         private val session by lazy {HookReflection.newInstance(Class.forName("android.view.SurfaceSession"))}
         fun prewarmHandoff(rootType:Class<*>?,control:SurfaceControl){
             try {
-                HookReflection.findMethodBestMatch(SurfaceControl.Transaction::class.java,"hide",SurfaceControl::class.java)
-                HookReflection.findMethodBestMatch(SurfaceControl.Transaction::class.java,"reparent",SurfaceControl::class.java,SurfaceControl::class.java)
                 HookReflection.findMethodBestMatch(rootType ?: Class.forName("com.android.internal.policy.DecorView"),"getViewRootImpl",*emptyArray<Class<*>>())
                 HookReflection.findMethodBestMatch(Class.forName("android.view.ViewRootImpl"),"applyTransactionOnDraw",SurfaceControl.Transaction::class.java)
             }catch(t:Throwable){

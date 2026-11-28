@@ -359,8 +359,13 @@ internal object PhotoWidgetMaterial {
                     }
                     if(detected.material==WidgetMaterial.PHOTO){
                         val paint=Paint().apply {
-                            alpha=if(PrefsHelper.colorOnly)255 else PrefsHelper.photoWidgetOpacity*255/100
-                            if(PrefsHelper.colorOnly || PrefsHelper.photoWidgetTint)colorFilter=photoFilter()
+                            if(!PrefsHelper.colorOnly && PrefsHelper.photoWidgetWhiteOpaque){
+                                val color=if(PrefsHelper.photoWidgetTint)PrefsHelper.iconPalette.foreground else Color.WHITE
+                                colorFilter=photoLuminanceFilter(color)
+                            }else{
+                                alpha=if(PrefsHelper.colorOnly)255 else PrefsHelper.photoWidgetOpacity*255/100
+                                if(PrefsHelper.colorOnly || PrefsHelper.photoWidgetTint)colorFilter=photoFilter()
+                            }
                         }
                         // Wrap the entire OEM photo compositor, including its cached snapshot.
                         param.setObjectExtra("widgetContentSave",canvas.saveLayer(null as RectF?,paint))
@@ -414,6 +419,20 @@ internal object PhotoWidgetMaterial {
     }
     private var filterColor=0
     private var tintFilter:ColorMatrixColorFilter?=null
+    private var opaqueColor=0
+    private var opaqueFilter:ColorMatrixColorFilter?=null
+    private fun photoLuminanceFilter(color:Int):ColorMatrixColorFilter {
+        if(opaqueFilter==null || opaqueColor!=color){
+            opaqueColor=color
+            opaqueFilter=ColorMatrixColorFilter(floatArrayOf(
+                0f,0f,0f,0f,Color.red(color).toFloat(),
+                0f,0f,0f,0f,Color.green(color).toFloat(),
+                0f,0f,0f,0f,Color.blue(color).toFloat(),
+                .2126f,.7152f,.0722f,1f,-255f
+            ))
+        }
+        return opaqueFilter!!
+    }
     private fun photoFilter():ColorMatrixColorFilter {
         val color=PrefsHelper.iconPalette.foreground
         if(tintFilter==null || filterColor!=color){

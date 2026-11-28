@@ -91,7 +91,7 @@ internal object DesktopOffsets {
                         param.args[3]=(param.args[3] as Int)+dock.desired
                         dock.laidOut=true
                     }
-                })
+                },java.util.function.BooleanSupplier {dockLayouts.get()!=null})
                 HookRuntime.hookMethod(method,object:HookCallback(){
                     override fun beforeHookedMethod(param:MethodHookParam){
                         val root=param.thisObject as? View ?: return

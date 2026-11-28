@@ -63,6 +63,7 @@ object PrefsHelper {
     @Volatile internal var weatherWidget = WidgetGlassOptions(false, SettingsDefaults.integer(SettingsProvider.KEY_WEATHER_WIDGET_OPACITY))
     internal val widgetGlassEnabled get() = photoWidgetBlur || clockWidget.enabled || weatherWidget.enabled
     @Volatile var photoWidgetTint=false
+    @Volatile var photoWidgetWhiteOpaque=false
     @Volatile var photoWidgetLiquidWidth=40
     @Volatile var photoWidgetLiquidDistortion=50
     @Volatile var photoWidgetOpacity=55
@@ -75,7 +76,8 @@ object PrefsHelper {
     @Volatile var liquidWidth=SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_WIDTH)
     @Volatile var liquidDistortion=SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_DISTORTION)
     val colorOnly:Boolean get()=blurStyle==SettingsProvider.BLUR_STYLE_COLOR
-    val iconBackdropEnabled:Boolean get()=com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled)
+    @Volatile private var autoIconBackdrop=true
+    val iconBackdropEnabled:Boolean get()=com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled && autoIconBackdrop)
     val backdropEnabled:Boolean get()=(dockEnabled && DockSettings.needsOwnBackdrop) ||
         (folderBlurEnabled && FolderSettings.needsTransparentBackdrop) ||
         com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled && (FeaturePolicy.icons || folderBlurEnabled || dockEnabled || widgetGlassEnabled),
@@ -228,19 +230,24 @@ object PrefsHelper {
 
             val newEnabled = bundle.getBoolean(SettingsProvider.KEY_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_ENABLED))
             val autoAppearance=bundle.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1
+            val newAutoIconBackdrop=!autoAppearance || AutoIconStyle.enabled(bundle,AutoIconStyle.BACKGROUND)
             val toneEnabled=autoAppearance || bundle.getBoolean(SettingsProvider.KEY_BLUR_TONE_ENABLED,true)
             var newBgOpacity = if (toneEnabled)
                 bundle.getInt(SettingsProvider.KEY_BG_OPACITY, SettingsDefaults.integer(SettingsProvider.KEY_BG_OPACITY)).coerceIn(0,100) else 0
             val newBlurEnabled = autoAppearance || bundle.getInt(SettingsProvider.KEY_BLUR_STYLE,0)==SettingsProvider.BLUR_STYLE_COLOR || bundle.getBoolean(SettingsProvider.KEY_BLUR_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_BLUR_ENABLED))
-            val locationBlurEnabled = bundle.getBoolean(SettingsProvider.KEY_BLUR_LOCATIONS_ENABLED,true)
+            val locationBlurEnabled = if(autoAppearance)AutoIconStyle.enabled(bundle,AutoIconStyle.LOCATIONS)
+                else bundle.getBoolean(SettingsProvider.KEY_BLUR_LOCATIONS_ENABLED,true)
             val newFolderBlurEnabled = FeaturePolicy.desktop && bundle.getBoolean(SettingsProvider.KEY_FOLDER_BLUR_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_FOLDER_BLUR_ENABLED))
-            val newFolderIconsBlurEnabled=locationBlurEnabled && bundle.getBoolean(SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED,true)
-            val newDrawerBlurEnabled = locationBlurEnabled && bundle.getBoolean(SettingsProvider.KEY_DRAWER_BLUR_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_DRAWER_BLUR_ENABLED))
+            val newFolderIconsBlurEnabled=locationBlurEnabled && if(autoAppearance)AutoIconStyle.enabled(bundle,AutoIconStyle.FOLDER_ICONS)
+                else bundle.getBoolean(SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED,true)
+            val newDrawerBlurEnabled=locationBlurEnabled && if(autoAppearance)AutoIconStyle.enabled(bundle,AutoIconStyle.DRAWER)
+                else bundle.getBoolean(SettingsProvider.KEY_DRAWER_BLUR_ENABLED,SettingsDefaults.boolean(SettingsProvider.KEY_DRAWER_BLUR_ENABLED))
             val newPhotoWidgetBlur=FeaturePolicy.desktop && bundle.getBoolean(SettingsProvider.KEY_PHOTO_WIDGET_BLUR,false)
             val newClockWidget = WidgetGlassOptions.read(WidgetKind.CLOCK, bundle, FeaturePolicy.desktop)
             val newWeatherWidget = WidgetGlassOptions.read(WidgetKind.WEATHER, bundle, FeaturePolicy.desktop)
             val newPhotoWidgetOpacity=bundle.getInt(SettingsProvider.KEY_PHOTO_WIDGET_OPACITY,55).coerceIn(0,100)
             val newPhotoWidgetTint=bundle.getBoolean(SettingsProvider.KEY_PHOTO_WIDGET_TINT,false)
+            val newPhotoWidgetWhiteOpaque=bundle.getBoolean(SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE,false)
             val developer=bundle.getBoolean(SettingsProvider.KEY_DEVELOPER_MODE,false)
             val newBlurStyle = if(autoAppearance) {
                 val key=com.cosmod.launcherglass.util.AutoIconStyle.MATERIAL
@@ -278,9 +285,10 @@ object PrefsHelper {
             val newPhotoWidgetWidth=bundle.getInt(SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_WIDTH,SettingsDefaults.integer(SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_WIDTH)).coerceIn(0,100)
             val newPhotoWidgetDistortion=bundle.getInt(SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_DISTORTION,50).coerceIn(0,300)
             val widgetChanged=newPhotoWidgetBlur!=photoWidgetBlur || newPhotoWidgetOpacity!=photoWidgetOpacity || newPhotoWidgetTint!=photoWidgetTint ||
+                newPhotoWidgetWhiteOpaque!=photoWidgetWhiteOpaque ||
                 newPhotoWidgetWidth!=photoWidgetLiquidWidth || newPhotoWidgetDistortion!=photoWidgetLiquidDistortion ||
                 newClockWidget != clockWidget || newWeatherWidget != weatherWidget
-            val newBlurRadius = if(autoAppearance)AutoIconStyle.value(bundle,AutoIconStyle.BLUR_RADIUS) else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
+            val newBlurRadius = if(autoAppearance)AutoIconStyle.blurRadius(bundle) else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
                 bundle.getInt(SettingsProvider.KEY_BLUR_RADIUS, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_RADIUS)).coerceIn(0,50) else 0
             val newBlurMode = bundle.getInt(SettingsProvider.KEY_BLUR_MODE, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_MODE))
             val blurStyleChanged=newBlurStyle!=blurStyle
@@ -346,7 +354,7 @@ object PrefsHelper {
             val vibrancyChanged=newBlurVibrancy!=blurVibrancy
             val newBlurSaturation = if(autoAppearance)100 else if (toneEnabled)
                 bundle.getInt(SettingsProvider.KEY_BLUR_SATURATION,100).coerceIn(0,200) else 100
-            val newBlurLightening = if(autoAppearance)50 else if (toneEnabled)
+            val newBlurLightening = if(autoAppearance)AutoIconStyle.blurBrightness(bundle) else if (toneEnabled)
                 bundle.getInt(SettingsProvider.KEY_BLUR_LIGHTENING,50).coerceIn(0,100) else 50
             val shadowToneChanged = newBlurLightening != blurLightening
             val blurColorsChanged = newBlurSaturation != blurSaturation || newBlurLightening != blurLightening
@@ -362,6 +370,7 @@ object PrefsHelper {
             }
             val folderEnabledChanged=newFolderBlurEnabled!=folderBlurEnabled
             val materialChanged=finishChanged || backendChanged || newBgOpacity!=bgOpacity || newBlurEnabled!=blurEnabled || newBlurRadius!=blurRadius ||
+                newAutoIconBackdrop!=autoIconBackdrop ||
                 newFolderBlurEnabled!=folderBlurEnabled || newFolderIconsBlurEnabled!=folderIconsBlurEnabled || newDrawerBlurEnabled!=drawerBlurEnabled ||
                 newIconStroke != iconStroke || newStrokeOpacity != strokeOpacity ||
                 newGlyphShadow != glyphShadow || newShadowOpacity != shadowOpacity ||
@@ -395,6 +404,7 @@ object PrefsHelper {
             appAnimationSlowdown=animationValue(SettingsProvider.KEY_APP_ANIMATION_SLOWDOWN)
             bgOpacity = newBgOpacity
             blurEnabled = newBlurEnabled
+            autoIconBackdrop=newAutoIconBackdrop
             smoothSwipeLead=newSmoothSwipeLead
             swipeLead=newSwipeLead
             disableEdgeOptimization=newDisableEdgeOptimization
@@ -406,6 +416,7 @@ object PrefsHelper {
             folderIconsBlurEnabled=newFolderIconsBlurEnabled
             drawerBlurEnabled = newDrawerBlurEnabled
             photoWidgetBlur=newPhotoWidgetBlur;photoWidgetOpacity=newPhotoWidgetOpacity;photoWidgetTint=newPhotoWidgetTint
+            photoWidgetWhiteOpaque=newPhotoWidgetWhiteOpaque
             clockWidget = newClockWidget; weatherWidget = newWeatherWidget
             photoWidgetLiquidWidth=newPhotoWidgetWidth;photoWidgetLiquidDistortion=newPhotoWidgetDistortion
             blurRadius = newBlurRadius
@@ -413,8 +424,6 @@ object PrefsHelper {
             blurStyle = newBlurStyle
             blurVibrancy=newBlurVibrancy
             blurQuality=newBlurQuality;liquidWidth=newLiquidWidth;liquidDistortion=newLiquidDistortion
-            if(radiusChanged || blurStyleChanged || qualityChanged || vibrancyChanged || backendChanged ||
-                newGlassFinish.transparency!=oldBlurTransparency)WallpaperHelper.invalidate()
             liveFps = newLiveFps.coerceIn(1,60)
             swipeFps=bundle.getInt(SettingsProvider.KEY_SWIPE_FPS,SettingsDefaults.integer(SettingsProvider.KEY_SWIPE_FPS)).coerceIn(1,120)
             kyant=newKyant
@@ -430,11 +439,12 @@ object PrefsHelper {
             shadowOpacity = newShadowOpacity
             gradientOpacity = newGradientOpacity
             val folderChanged=FolderSettings.updateFolder(bundle)
-            if(folderChanged || (folderEnabledChanged && (FolderSettings.own || FolderSettings.needsTransparentBackdrop)))WallpaperHelper.invalidate()
             val dockSettingsChanged=DockSettings.update(bundle)
-            if(dockSettingsChanged || (DockSettings.hasOwnAppearance && newDockEnabled!=wasDockEnabled))WallpaperHelper.invalidate()
+            if(radiusChanged || blurStyleChanged || qualityChanged || vibrancyChanged || backendChanged ||
+                newGlassFinish.transparency!=oldBlurTransparency || shadowToneChanged ||
+                folderChanged || (folderEnabledChanged && (FolderSettings.own || FolderSettings.needsTransparentBackdrop)) ||
+                dockSettingsChanged || (DockSettings.hasOwnAppearance && newDockEnabled!=wasDockEnabled))WallpaperHelper.invalidate()
             WallpaperHelper.onProcessingSettingsChanged()
-            if(shadowToneChanged) WallpaperHelper.invalidate()
 
             // Publish all new values before invalidating recorded materials.
             // In particular, a contour toggle must rebuild the overlay itself,

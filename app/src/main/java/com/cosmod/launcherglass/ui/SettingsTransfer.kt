@@ -72,13 +72,11 @@ internal object SettingsTransfer {
         val base = ScopedSettingsKeys.baseOf(key) ?: key
         com.cosmod.launcherglass.util.DesktopSizing.ranges[base]?.let {return it.first.toLong()..it.last.toLong()}
         SettingsProvider.APP_ANIMATION_RANGES[base]?.let {return it.first.toLong()..it.last.toLong()}
+        if(base in kyantOpticsKeys)return 0L..kyantMaximum(base).toLong()
         return when (base) {
             SettingsProvider.KEY_ICON_COLOR_THEME -> 0L..2L
             SettingsProvider.KEY_DOCK_BLUR_HEIGHT -> 50L..200L
             SettingsProvider.KEY_DOCK_BLUR_Y -> -120L..120L
-            SettingsProvider.KEY_KYANT_WIDTH, SettingsProvider.KEY_KYANT_DISTORTION,
-            SettingsProvider.KEY_KYANT_HIGHLIGHT, SettingsProvider.KEY_KYANT_DISPERSION -> 0L..300L
-            SettingsProvider.KEY_KYANT_VIBRANCY -> 0L..400L
             SettingsProvider.KEY_COLOR_HUE, SettingsProvider.KEY_LIGHT_HUE, SettingsProvider.KEY_DARK_HUE,
             com.cosmod.launcherglass.util.LogoColor.HUE -> 0L..360L
             SettingsProvider.KEY_BLUR_SATURATION, SettingsProvider.KEY_BLUR_VIBRANCY -> 0L..200L

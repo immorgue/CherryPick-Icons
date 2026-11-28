@@ -27,5 +27,7 @@
     <string name="ui_auto_folder_tinted">Match icons</string>
     <string name="ui_auto_folder_tinted_hint">Use the current icon color and glass material.</string>
     <string name="ui_developer_logo_color">Override icon logo color</string>
+    <string name="ui_photo_widget_white_opaque">Keep white opaque</string>
+    <string name="ui_photo_widget_white_opaque_hint">Light areas stay visible. Dark areas show the glass underneath.</string>
     <string name="ui_auto_icons_theme_hint">Auto chooses light or dark from the wallpaper. Your custom settings stay saved separately.</string>
 </resources>

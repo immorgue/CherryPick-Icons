@@ -382,13 +382,15 @@ class MainActivity : AppCompatActivity() {
         contentResolver.notifyChange(SettingsProvider.CONTENT_URI, null)
         if(prefs.getBoolean(WallpaperProfiles.ENABLED,true))WallpaperProfiles.saveCurrent(this,prefs)
         appearancePreview?.refresh()
-        if (navigation.current == SettingsScreen.WIDGETS && (key in widgetPreviewSwitches || key == SettingsProvider.KEY_PHOTO_WIDGET_TINT)) {
+        if (navigation.current == SettingsScreen.WIDGETS && (key in widgetPreviewSwitches ||
+                key == SettingsProvider.KEY_PHOTO_WIDGET_TINT || key == SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE)) {
             visiblePreviews.forEach { it.refresh() }
         }
         updateGates();updateStatus()
         if(key in ModuleFeatures.keys || ScopedSettingsKeys.isOwnKey(key) || key==SettingsProvider.KEY_DEVELOPER_MODE ||
             key==WallpaperProfiles.ENABLED || key==SettingsProvider.KEY_BLUR_STYLE ||
-            key==AutoIconStyle.MATERIAL || key==com.cosmod.launcherglass.util.LogoColor.ENABLED)refreshControls()
+            key==AutoIconStyle.MATERIAL || key==com.cosmod.launcherglass.util.LogoColor.ENABLED ||
+            key==SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE)refreshControls()
     }
     private fun resetToDefaults(keys: List<String>) {
         val editor=prefs.edit()
@@ -1139,17 +1141,32 @@ class MainActivity : AppCompatActivity() {
         }
         val effects=column()
         add(effects,autoChoice(AutoIconStyle.MATERIAL,materials),top=8)
-        val radius=slider(getString(R.string.ui_blur_radius),AutoIconStyle.BLUR_RADIUS,0,50,"",restore=true)
-        val refraction=slider(getString(R.string.ui_liquid_distortion),AutoIconStyle.REFRACTION,0,400,"%",restore=true)
-        fun updateEffects(){
-            radius.visibility=if(number(AutoIconStyle.MATERIAL)!=AutoIconStyle.COLOR_ONLY)View.VISIBLE else View.GONE
-            refraction.visibility=if(supportsLiquid && number(AutoIconStyle.MATERIAL)==AutoIconStyle.LIQUID)View.VISIBLE else View.GONE
-        }
-        add(effects,radius)
-        add(effects,refraction)
-        updateEffects()
-        refreshers.add(::updateEffects)
         add(body,card(effects),top=12)
+        val material=number(AutoIconStyle.MATERIAL)
+        if(material==AutoIconStyle.COLOR_ONLY)return
+        fun backgroundEnabled()=master() && bool(AutoIconStyle.BACKGROUND)
+        if(supportsLiquid && material==AutoIconStyle.LIQUID){
+            val lens=column()
+            collapsibleGroup(lens,getString(R.string.ui_mode_kyant),AutoIconStyle.EDGE_WIDTH,expanded=true) { details ->
+                add(details,slider(getString(R.string.ui_liquid_width),AutoIconStyle.EDGE_WIDTH,
+                    0,AutoIconStyle.range(AutoIconStyle.EDGE_WIDTH).last,"%",restore=true,onPreview={appearancePreview?.refresh()}))
+                divider(details)
+                add(details,slider(getString(R.string.ui_liquid_distortion),AutoIconStyle.REFRACTION,
+                    0,AutoIconStyle.range(AutoIconStyle.REFRACTION).last,"%",restore=true,onPreview={appearancePreview?.refresh()}))
+            }
+            gate(lens,::backgroundEnabled)
+            add(body,lens,top=4)
+        }
+        section(body,getString(R.string.ui_background_blur),"",AutoIconStyle.BACKGROUND,blurExpanded,
+            {blurExpanded=it},::master,::backgroundEnabled) { content ->
+            effectGroup(content,getString(R.string.ui_blur),AutoIconStyle.BLUR,
+                getString(R.string.ui_blur_radius),AutoIconStyle.BLUR_RADIUS,max=50,allowed=::backgroundEnabled,suffix="",
+                onPreview={appearancePreview?.refresh()})
+            effectGroup(content,getString(R.string.ui_blur_tone),AutoIconStyle.TONE,
+                getString(R.string.ui_blur_brightness),AutoIconStyle.BLUR_LIGHTENING,allowed=::backgroundEnabled,
+                hint=getString(R.string.ui_blur_lightening_hint),onPreview={appearancePreview?.refresh()})
+            iconBlurLocations(content,AutoIconStyle.LOCATIONS,AutoIconStyle.DRAWER,AutoIconStyle.FOLDER_ICONS,::backgroundEnabled)
+        }
     }
 
     private fun buildCouiIconStudio(body: LinearLayout) {
@@ -1516,19 +1533,21 @@ class MainActivity : AppCompatActivity() {
 
             }
             blurToneGroup(content)
-            val locations=column()
-            val locationDetails=column().apply { visibility=View.GONE }
-            divider(locationDetails)
-            add(locationDetails,switchRow(getString(R.string.ui_drawer_blur),SettingsProvider.KEY_DRAWER_BLUR_ENABLED))
-            add(locationDetails,switchRow(getString(R.string.ui_folder_blur),SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED,getString(R.string.ui_folder_blur_description)))
-            gate(locationDetails) { blur() && bool(SettingsProvider.KEY_BLUR_LOCATIONS_ENABLED) }
-            add(locations,switchRow(getString(R.string.ui_icon_blur),SettingsProvider.KEY_BLUR_LOCATIONS_ENABLED,expanded=false) { open ->
-                reveal(locationDetails,open)
-            })
-            add(locations,locationDetails)
-            add(content,card(locations,true),top=8,bottom=4)
+            iconBlurLocations(content,SettingsProvider.KEY_BLUR_LOCATIONS_ENABLED,SettingsProvider.KEY_DRAWER_BLUR_ENABLED,
+                SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED,::blur)
         }
         add(body,glass)
+    }
+    private fun iconBlurLocations(parent:LinearLayout,key:String,drawerKey:String,folderKey:String,allowed:()->Boolean){
+        val group=column()
+        val details=column().apply {visibility=View.GONE}
+        divider(details)
+        add(details,switchRow(getString(R.string.ui_drawer_blur),drawerKey))
+        add(details,switchRow(getString(R.string.ui_folder_blur),folderKey,getString(R.string.ui_folder_blur_description)))
+        gate(details){allowed() && bool(key)}
+        add(group,switchRow(getString(R.string.ui_icon_blur),key,expanded=false) {open -> reveal(details,open)})
+        add(group,details)
+        add(parent,card(group,true),top=8,bottom=4)
     }
     private fun buildIconSettings(body:LinearLayout){
         section(body, getString(R.string.ui_icon_design), getString(R.string.ui_icon_design_hint), SettingsProvider.KEY_DESIGN_ENABLED, designExpanded,
@@ -1568,12 +1587,19 @@ class MainActivity : AppCompatActivity() {
                 setMargins(dp(8), dp(4), dp(8), dp(6))
             })
             val controls = column()
-            add(controls, slider(getString(if (photo) R.string.ui_photo_widget_opacity else R.string.ui_widget_background_opacity),
-                opacityKey, 0, 100, "%", onPreview = { preview.refresh() }))
+            val opacity=slider(getString(if (photo) R.string.ui_photo_widget_opacity else R.string.ui_widget_background_opacity),
+                opacityKey, 0, 100, "%", onPreview = { preview.refresh() })
+            add(controls,opacity)
             if (photo) {
+                fun syncOpacity(){opacity.visibility=if(bool(SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE))View.GONE else View.VISIBLE}
+                syncOpacity()
+                refreshers.add(::syncOpacity)
                 divider(controls)
                 add(controls, switchRow(getString(R.string.ui_photo_widget_tint), SettingsProvider.KEY_PHOTO_WIDGET_TINT,
                     getString(R.string.ui_photo_widget_tint_hint)))
+                divider(controls)
+                add(controls,switchRow(getString(R.string.ui_photo_widget_white_opaque),SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE,
+                    getString(R.string.ui_photo_widget_white_opaque_hint)))
             }
             gate(controls) { allowed() && bool(switchKey) }
             add(section, controls)
@@ -2081,7 +2107,8 @@ class MainActivity : AppCompatActivity() {
         val kyant=column()
         collapsibleGroup(kyant,getString(R.string.ui_mode_kyant),key(SettingsProvider.KEY_KYANT_WIDTH),expanded=true) {details ->
             add(details,slider(getString(R.string.ui_liquid_width),key(SettingsProvider.KEY_KYANT_WIDTH),0,300,"%"))
-            add(details,slider(getString(R.string.ui_liquid_distortion),key(SettingsProvider.KEY_KYANT_DISTORTION),0,300,"%"))
+            add(details,slider(getString(R.string.ui_liquid_distortion),key(SettingsProvider.KEY_KYANT_DISTORTION),
+                0,kyantMaximum(SettingsProvider.KEY_KYANT_DISTORTION),"%"))
             add(details,slider(getString(R.string.ui_kyant_highlight),key(SettingsProvider.KEY_KYANT_HIGHLIGHT),0,300,"%"))
             add(details,slider(getString(R.string.ui_kyant_dispersion),key(SettingsProvider.KEY_KYANT_DISPERSION),0,300,"%"))
             add(details,slider(getString(R.string.ui_kyant_vibrancy),key(SettingsProvider.KEY_KYANT_VIBRANCY),0,400,"%"))
@@ -2348,6 +2375,12 @@ class MainActivity : AppCompatActivity() {
         toggleViews.add(this to key)
     }
     private fun resetKeys(key: String): List<String> = when (key) {
+        AutoIconStyle.BACKGROUND -> AutoIconStyle.switches.keys.toList()+listOf(AutoIconStyle.BLUR_RADIUS,
+            AutoIconStyle.BLUR_LIGHTENING,AutoIconStyle.EDGE_WIDTH,AutoIconStyle.REFRACTION)
+        AutoIconStyle.BLUR -> listOf(key,AutoIconStyle.BLUR_RADIUS)
+        AutoIconStyle.TONE -> listOf(key,AutoIconStyle.BLUR_LIGHTENING)
+        AutoIconStyle.LOCATIONS -> listOf(key,AutoIconStyle.DRAWER,AutoIconStyle.FOLDER_ICONS)
+        AutoIconStyle.EDGE_WIDTH -> listOf(key,AutoIconStyle.REFRACTION)
         SettingsProvider.KEY_COLOR_MODE -> listOf(key,
             SettingsProvider.KEY_ICON_COLOR_THEME,
             SettingsProvider.KEY_ICON_APPEARANCE, SettingsProvider.KEY_CLEAR_BRIGHTNESS,
@@ -2368,7 +2401,7 @@ class MainActivity : AppCompatActivity() {
             SettingsProvider.KEY_DOCK_AUTO_APPEARANCE,DockSettingsKeys.OWN)+DockSettingsKeys.keys
         // The size group of the dock resets its three sliders together.
         SettingsProvider.KEY_DOCK_SIDE_PADDING -> listOf(key,SettingsProvider.KEY_DOCK_VERTICAL_PADDING,SettingsProvider.KEY_DOCK_RADIUS)
-        SettingsProvider.KEY_PHOTO_WIDGET_BLUR -> listOf(key,SettingsProvider.KEY_PHOTO_WIDGET_OPACITY,SettingsProvider.KEY_PHOTO_WIDGET_TINT,
+        SettingsProvider.KEY_PHOTO_WIDGET_BLUR -> listOf(key,SettingsProvider.KEY_PHOTO_WIDGET_OPACITY,SettingsProvider.KEY_PHOTO_WIDGET_TINT,SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE,
             SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_WIDTH,SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_DISTORTION)
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS -> listOf(key, SettingsProvider.KEY_CLOCK_WIDGET_OPACITY)
         SettingsProvider.KEY_WEATHER_WIDGET_GLASS -> listOf(key, SettingsProvider.KEY_WEATHER_WIDGET_OPACITY)
@@ -2571,11 +2604,12 @@ class MainActivity : AppCompatActivity() {
     }
     private fun effectGroup(parent: LinearLayout, label: String, switchKey: String, sliderLabel: String, sliderKey: String,
         max: Int = 100, allowed: () -> Boolean = { design() }, hint: String? = null, min: Int = 0, suffix: String = "%",
+        onPreview: ((Int) -> Unit)? = null,
         extra: ((LinearLayout) -> Unit)? = null) {
         val group = column()
         val details=column().apply { visibility=View.GONE }
         divider(details)
-        val control = slider(sliderLabel,sliderKey,min,max,suffix,hint)
+        val control = slider(sliderLabel,sliderKey,min,max,suffix,hint,onPreview=onPreview)
         gate(control) { allowed() && bool(switchKey) }
         add(details,control)
         extra?.invoke(details)

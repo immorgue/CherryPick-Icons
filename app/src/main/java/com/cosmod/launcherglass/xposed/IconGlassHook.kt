@@ -148,6 +148,7 @@ object IconGlassHook {
         val visible=Rect()
         for(reference in registeredViews()){
             val view=reference.get() ?: continue
+            if(!IconMaterialRenderer.needsRecording(view))continue
             if(view.rootView!==root || !view.isAttachedToWindow || !view.isShown)continue
             // Recover as soon as a page becomes visible, including static mode.
             // A discarded sample on a hidden page is not a reason to redraw it.

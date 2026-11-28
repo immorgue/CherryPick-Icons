@@ -3,6 +3,7 @@ package com.cosmod.launcherglass.xposed
 import android.os.Bundle
 import android.os.Build
 import com.cosmod.launcherglass.ui.*
+import com.cosmod.launcherglass.util.AutoIconStyle
 import com.cosmod.launcherglass.util.IconPalette
 import com.cosmod.launcherglass.util.MaterialMode
 
@@ -117,12 +118,24 @@ internal object TransparentGlass {
 internal object FolderSettings:ScopedGlassSettings(FolderSettingsKeys,true) {
     @Volatile private var automatic = false
     @Volatile private var matchIcons = false
+    @Volatile var transparentProcessing = TransparentGlass.processing
+        private set
+    @Volatile private var transparentStyle = TransparentGlass.folderStyle
     val needsTransparentBackdrop get() = automatic && !matchIcons
 
     fun updateFolder(bundle: Bundle): Boolean {
         val nextAutomatic = PrefsHelper.iconPalette.autoLook >= 0
         val nextMatch = nextAutomatic && bundle.getBoolean(SettingsProvider.KEY_AUTO_FOLDER_TINT)
-        val changed = automatic != nextAutomatic || matchIcons != nextMatch
+        val nextProcessing=if(nextAutomatic && !nextMatch)TransparentGlass.processing.copy(
+            radius=if(!PrefsHelper.colorOnly && AutoIconStyle.enabled(bundle,AutoIconStyle.BACKGROUND))
+                AutoIconStyle.blurRadius(bundle) else 0,
+            liquid=PrefsHelper.liquidGlass
+        )else TransparentGlass.processing
+        val changed = automatic != nextAutomatic || matchIcons != nextMatch || transparentProcessing!=nextProcessing
+        if(transparentProcessing!=nextProcessing){
+            transparentStyle=TransparentGlass.folderStyle.copy(radius=nextProcessing.radius)
+            transparentProcessing=nextProcessing
+        }
         automatic = nextAutomatic
         matchIcons = nextMatch
         val scopedChanged = update(bundle)
@@ -132,11 +145,11 @@ internal object FolderSettings:ScopedGlassSettings(FolderSettingsKeys,true) {
     fun regularStyle(): GlassStyle = when {
         !automatic -> style()
         matchIcons -> GlassStyle.icons().copy(folder=true,folderBackdrop=FolderBackdrop.ICON)
-        else -> TransparentGlass.folderStyle
+        else -> transparentStyle
     }
 
     fun processingFor(style: GlassStyle): Processing? = when(style.folderBackdrop){
-        FolderBackdrop.TRANSPARENT -> TransparentGlass.processing
+        FolderBackdrop.TRANSPARENT -> transparentProcessing
         FolderBackdrop.ICON -> null
         FolderBackdrop.OWN -> processing.takeIf { own }
     }

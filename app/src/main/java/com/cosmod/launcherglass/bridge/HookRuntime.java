@@ -12,10 +12,13 @@ public final class HookRuntime {
   }
 
   public static HookCallback.Unhook hookMethod(Member member, HookCallback cb) {
+    return hookMethod(member, cb, com.cosmod.launcherglass.xposed.FeaturePolicy.guard(cb.getClass().getName()));
+  }
+
+  public static HookCallback.Unhook hookMethod(
+      Member member, HookCallback cb, java.util.function.BooleanSupplier allowed) {
     if (!(member instanceof Executable))
       throw new IllegalArgumentException("Not executable: " + member);
-    final java.util.function.BooleanSupplier allowed =
-        com.cosmod.launcherglass.xposed.FeaturePolicy.guard(cb.getClass().getName());
     return new HookCallback.Unhook(
         api.hook((Executable) member)
             .setPriority(cb.priority)

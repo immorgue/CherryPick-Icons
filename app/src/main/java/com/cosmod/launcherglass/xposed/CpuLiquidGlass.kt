@@ -7,7 +7,8 @@ import kotlin.math.*
 
 /** Software counterpart of LiquidGlassShader: the same lens, native mask and linear sampling. */
 internal object CpuLiquidGlass {
-    private data class Key(val width:Int,val height:Int,val rounding:Float,val kyant:KyantOptics?,val field:Bitmap?)
+    private data class Key(val width:Int,val height:Int,val rounding:Float,val kyant:KyantOptics?,val field:Bitmap?,
+        val box:GlassGeometry.MaskBox)
     private data class Coordinates(val x:FloatArray,val y:FloatArray,val light:FloatArray?,
         val dispersionX:FloatArray?,val dispersionY:FloatArray?)
     private data class Pixels(val generation:Int,val pixels:IntArray)
@@ -24,6 +25,9 @@ internal object CpuLiquidGlass {
     private fun coordinates(key:Key):Coordinates {
         coordinates.get(key)?.let {return it}
         val w=key.width;val h=key.height;val edge=min(w,h).toFloat()
+        val halfWidth=key.box.halfWidth*w;val halfHeight=key.box.halfHeight*h
+        val boxX=key.box.centerX*w;val boxY=key.box.centerY*h
+        val r=2f*min(halfWidth,halfHeight)*key.rounding.coerceIn(0f,.5f)
         val kyant=key.kyant
         val field=key.field
         val fieldPixels=field?.let {
@@ -36,9 +40,8 @@ internal object CpuLiquidGlass {
         for(y in 0 until h)for(x in 0 until w){
             val px=x+.5f;val py=y+.5f
             if(kyant!=null){
-                val centerX=px-w*.5f;val centerY=py-h*.5f
-                val r=edge*key.rounding.coerceIn(0f,.5f)
-                val qx=abs(centerX)-w*.5f+r;val qy=abs(centerY)-h*.5f+r
+                val centerX=px-boxX;val centerY=py-boxY
+                val qx=abs(centerX)-halfWidth+r;val qy=abs(centerY)-halfHeight+r
                 val xOutside=max(qx,0f);val yOutside=max(qy,0f)
                 val distanceLength=sqrt(xOutside*xOutside+yOutside*yOutside)
                 var distance=distanceLength+min(max(qx,qy),0f)-r
@@ -56,7 +59,7 @@ internal object CpuLiquidGlass {
                         return (at(xx,yy)*(1-dx)+at(x1,yy)*dx)*(1-dy)+(at(xx,y1)*(1-dx)+at(x1,y1)*dx)*dy
                     }
                     nx=component(0)*2-1;ny=component(1)*2-1
-                    val normalLength=sqrt(nx*nx+ny*ny).coerceAtLeast(.0001f)
+                    val normalLength=sqrt(nx*nx+ny*ny).coerceAtLeast(.82f)
                     nx/=normalLength;ny/=normalLength
                     distance=-component(2)*max(field.width,field.height)*max(w.toFloat()/field.width,h.toFloat()/field.height)
                 }
@@ -64,15 +67,14 @@ internal object CpuLiquidGlass {
                 val shift=(1f-sqrt(max(0f,1f-t*t)))*kyant.amount(edge)
                 val i=y*w+x
                 val lighting=(nx+ny)*.7071f
-                val bendX=nx
-                val bendY=ny
+                val bendX=nx+(centerX/halfWidth).coerceIn(-1f,1f)*abs(ny)*.8f
                 if(kyant.dispersion>0){
                     val spread=t*t*min(kyant.amount(edge)*.22f,edge*.025f)*kyant.dispersionFactor
                     result.dispersionX!![i]=nx*spread/w
                     result.dispersionY!![i]=ny*spread/h
                 }
-                result.x[i]=(px-bendX*shift-0f)/w
-                result.y[i]=(py-bendY*shift-0f)/h
+                result.x[i]=(px-bendX*shift)/w
+                result.y[i]=(py-ny*shift)/h
                 val light=abs(lighting)
                 val lightWidth=edge*.035f
                 result.light!![i]=light*(1f-smooth(0f,max(1f,lightWidth),abs(distance)))*kyant.light
@@ -100,7 +102,7 @@ internal object CpuLiquidGlass {
             if(readable!==wallpaper)readable.recycle()
             images[wallpaper]=Pixels(wallpaper.generationId,data);data
         }
-        val map=coordinates(Key(width,height,rounding,style.kyant,style.cornerField))
+        val map=coordinates(Key(width,height,rounding,style.kyant,style.cornerField,GlassGeometry.box(mask)))
         val alpha=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         Canvas(alpha).drawBitmap(mask,null,Rect(0,0,width,height),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         val output=IntArray(width*height);alpha.getPixels(output,0,width,0,0,width,height)

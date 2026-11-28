@@ -22,7 +22,7 @@ internal object WallpaperProfiles {
         SettingsProvider.KEY_SWIPE_LEAD,
         SettingsProvider.KEY_SMOOTH_SWIPE_LEAD)+
         SettingsProvider.APP_ANIMATION_SWITCHES+SettingsProvider.APP_ANIMATION_RANGES.keys+
-        com.cosmod.launcherglass.util.AutoIconStyle.defaults.keys+
+        com.cosmod.launcherglass.util.AutoIconStyle.defaults.keys+com.cosmod.launcherglass.util.AutoIconStyle.switches.keys+
         SettingsProvider.KEY_AUTO_FOLDER_TINT+com.cosmod.launcherglass.util.LogoColor.ENABLED+
         com.cosmod.launcherglass.util.LogoColor.controls
     private val keys get()=SettingsDefaults.portable().keys-excluded-ModuleFeatures.keys.toSet()-

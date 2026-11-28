@@ -8,7 +8,10 @@ import kotlin.math.*
 /** Native Flux alpha geometry, shared and baked once, never on live frames. */
 internal object GlassGeometry {
     private data class ShapeKey(val w:Int,val h:Int,val hash:Long)
-    private class Geometry(val key:ShapeKey,val alpha:ByteArray,val rounding:Float){
+    data class MaskBox(val centerX:Float,val centerY:Float,val halfWidth:Float,val halfHeight:Float) {
+        companion object { val FULL=MaskBox(.5f,.5f,.5f,.5f) }
+    }
+    private class Geometry(val key:ShapeKey,val alpha:ByteArray,val rounding:Float,val box:MaskBox){
         var field:Bitmap?=null
         // Only the contour rim needs the distance field; material creation
         // with the contour switched off reads alpha and rounding only.
@@ -56,7 +59,11 @@ internal object GlassGeometry {
         while(inset<edge/2 && (alpha[(top+inset).coerceIn(0,h-1)*w+(left+inset).coerceIn(0,w-1)].toInt() and 255)<128)inset++
         val rounding=(inset/(.29289322f*edge)).coerceIn(0f,.5f)
         com.cosmod.launcherglass.util.GlassLogger.limited("GlassGeometry","nativeMask"){"Native mask ${w}x$h, bounds=$left,$top,$right,$bottom, opticalCorner=$rounding"}
-        return Geometry(key,alpha,rounding).also {
+        val box=if(left<=right && top<=bottom)MaskBox(
+            (left+right+1)*.5f/w,(top+bottom+1)*.5f/h,
+            (right-left+1)*.5f/w,(bottom-top+1)*.5f/h
+        )else MaskBox.FULL
+        return Geometry(key,alpha,rounding,box).also {
             shapes.put(key,it);nativeMasks[mask]=NativeMask(mask.generationId,it)
         }
     }
@@ -97,12 +104,13 @@ internal object GlassGeometry {
         return depth
     }
     @Synchronized fun rounding(mask:Bitmap)=geometry(mask).rounding
+    @Synchronized fun box(mask:Bitmap)=geometry(mask).box
     /** Cached floating-point normals/depth of the actual contour, not a circular approximation. */
     // putShort writes the raw FP16 channel bits expected by RGBA_F16.
     @android.annotation.SuppressLint("HalfFloat")
     @Synchronized fun contourField(mask:Bitmap):Bitmap {
         contourFields[mask]?.let {return it}
-        val scale=minOf(1f,384f/maxOf(mask.width,mask.height))
+        val scale=minOf(1f,192f/maxOf(mask.width,mask.height))
         val input=if(scale<1f)Bitmap.createScaledBitmap(mask,(mask.width*scale).roundToInt().coerceAtLeast(1),
             (mask.height*scale).roundToInt().coerceAtLeast(1),true)else mask
         val shape=geometry(input)
@@ -141,9 +149,10 @@ internal object GlassGeometry {
         shape.field=field;contourFields[mask]=field
         return field
     }
-    @Synchronized fun rim(mask:Bitmap,edgeOnly:Boolean=false):Bitmap {
+    @Synchronized fun rim(mask:Bitmap,edgeOnly:Boolean=false,
+        opacity:Int=if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0):Bitmap {
         val shape=geometry(mask)
-        val key=RimKey(shape.key,if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity.coerceIn(0,100)else 0,edgeOnly)
+        val key=RimKey(shape.key,opacity.coerceIn(0,100),edgeOnly)
         rims.get(key)?.let {return it}
         val width=mask.width;val height=mask.height
         val distance=depth(shape)
