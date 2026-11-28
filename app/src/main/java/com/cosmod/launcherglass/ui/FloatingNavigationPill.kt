@@ -80,7 +80,7 @@ internal class FloatingNavigationPill(
         elevation=if(compact)0f else dp(if(useCoui)2 else 6).toFloat()
         if (glass != null) addView(glass, LayoutParams(-1, -1))
         else background=GradientDrawable().apply {
-            setColor(if(useCoui)ContextCompat.getColor(context,R.color.coui_card)else color(M.attr.colorSurfaceContainerHigh))
+            setColor(trackTint ?: if(useCoui)ContextCompat.getColor(context,R.color.coui_card)else color(M.attr.colorSurfaceContainerHigh))
             cornerRadius=dp(36).toFloat()
         }
         val thumbLayout=LayoutParams(0,tabHeight).apply {topMargin=inset;leftMargin=inset}
@@ -195,7 +195,7 @@ internal class FloatingNavigationPill(
         when(event.actionMasked){
             MotionEvent.ACTION_DOWN -> {
                 downX=event.x;downY=event.y;downPosition=position;detent=position.roundToInt()
-                candidate=event.x>=inset+position*slot && event.x<=inset+(position+1)*slot
+                candidate=compact || event.x>=inset+position*slot && event.x<=inset+(position+1)*slot
             }
             MotionEvent.ACTION_MOVE -> if(candidate && abs(event.x-downX)>slop && abs(event.x-downX)>abs(event.y-downY)){
                 dragging=true;settling=false;removeCallbacks(spring)
@@ -212,7 +212,8 @@ internal class FloatingNavigationPill(
             MotionEvent.ACTION_MOVE -> {
                 tracker?.computeCurrentVelocity(1000)
                 velocity=((tracker?.xVelocity ?: 0f)/slot).coerceIn(-9f,9f)
-                val raw=(downPosition+(event.x-downX)/slot).coerceIn(0f,last.toFloat())
+                val raw=(if (compact) (event.x-inset)/slot-.5f else downPosition+(event.x-downX)/slot)
+                    .coerceIn(0f,last.toFloat())
                 val center=raw.roundToInt()
                 val distance=abs(raw-center)
                 // A shallow magnetic well preserves continuous finger control.

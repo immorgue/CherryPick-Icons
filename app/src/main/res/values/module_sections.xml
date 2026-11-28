@@ -11,12 +11,13 @@
     <string name="ui_tile_desktop_detail">Layout &amp; motion</string>
     <string name="ui_tile_appearance_detail">Wallpapers &amp; profiles</string>
     <string name="ui_tile_other_detail">Blur updates</string>
+    <string name="ui_tile_fps">%1$d FPS</string>
     <string name="ui_desktop_customize">Customize desktop</string>
     <string name="ui_state_on">On</string>
     <string name="ui_state_off">Off</string>
     <string name="ui_update_rate">Update rate</string>
     <string name="ui_blur_transparency_experiment">Blur transparency (experimental)</string>
-    <string name="ui_blur_transparency_experiment_hint">Blends blur with the sharp background before refraction. Applies to icons, folders, multi-folders, dock and widgets. 0% keeps the usual blur; 100% keeps a sharp refracted background. Tint, outlines and glyphs stay unchanged.</string>
+    <string name="ui_blur_transparency_experiment_hint" formatted="false">Blends blur with the sharp background before refraction. Applies to icons, folders, multi-folders, dock and widgets. 0% keeps the usual blur; 100% keeps a sharp refracted background. Tint, outlines and glyphs stay unchanged.</string>
     <string name="ui_ios_haze">iOS haze (original)</string>
     <string name="ui_ios_haze_hint">Restores the original soft optical veil. Experimental; requires Android 13 or newer.</string>
     <string name="ui_reset_all_settings">Reset all settings</string>
@@ -46,4 +47,7 @@
     <string name="ui_coui_color_wallpaper">Match wallpaper color</string>
     <string name="ui_coui_off">Off</string>
     <string name="ui_coui_icon_size">Icon size</string>
+    <string name="ui_developer_music_island">Music island</string>
+    <string name="ui_developer_diagnostics">Diagnostics</string>
+    <string name="ui_developer_rendering">Rendering</string>
 </resources>

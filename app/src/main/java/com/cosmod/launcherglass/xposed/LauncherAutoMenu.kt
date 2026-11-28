@@ -10,6 +10,8 @@ import android.graphics.*
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +21,9 @@ import android.widget.*
 import com.cosmod.launcherglass.R
 import com.cosmod.launcherglass.bridge.*
 import com.cosmod.launcherglass.ui.ColorBand
+import com.cosmod.launcherglass.ui.CouiMaterialIconButton
+import com.cosmod.launcherglass.ui.CouiPopupComposition
+import com.cosmod.launcherglass.ui.CouiViewBackdrop
 import com.cosmod.launcherglass.ui.FloatingNavigationPill
 import com.cosmod.launcherglass.ui.SettingsProvider
 import com.cosmod.launcherglass.ui.UiLiquidGlass
@@ -275,12 +280,20 @@ internal object LauncherAutoMenu {
 
     private class Panel(private val activity:Activity,private val source:Backdrop):PopupWindow(activity){
         private val labels=strings(activity)
+        // Resources come from CherryPick, but Compose registers callbacks on the host application.
+        private val controlContext=object:ContextWrapper(labels){
+            override fun getApplicationContext():Context=activity.applicationContext ?: activity
+        }
         private fun s(id:Int)=labels.getString(id)
         private fun d(n:Int)=dp(activity,n)
         private val inkColor=0xfff5f5f5.toInt()
         private val muted=0xffdedede.toInt()
+        private val contentInset=d(16)
+        private val actionSize=d(48)
+        private val controlGap=d(8)
         private val glass=UiLiquidGlass(activity,{source},32f,trackSourceContent=false,
-            initialSurface=UiLiquidGlass.Surface.LIQUID_SHEET)
+            initialSurface=UiLiquidGlass.Surface.COUI_BOTTOM_SHEET)
+        private val toolbarMaterial = CouiViewBackdrop { glass }
         private val materialButton=MaterialButton()
         private val tintPicker=headerButton().apply {
             setImageDrawable(labels.getDrawable(R.drawable.ic_tint_eyedropper))
@@ -301,7 +314,11 @@ internal object LauncherAutoMenu {
         private val panel=MorphCard(activity,glass,d(32).toFloat())
         private val handle=SheetHandle()
         private val root=FrameLayout(activity).apply {isForceDarkAllowed=false;setOnClickListener {dismiss()}}
-        private val body=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL;setPadding(d(20),d(20),d(20),d(20))}
+        private val compositions = CouiPopupComposition(root)
+        private val body=LinearLayout(activity).apply {
+            orientation=LinearLayout.VERTICAL
+            setPaddingRelative(contentInset,d(20),contentInset,contentInset)
+        }
         private val controls=object:LinearLayout(activity){
             override fun onInterceptTouchEvent(event:MotionEvent)=!isEnabled || super.onInterceptTouchEvent(event)
             override fun onTouchEvent(event:MotionEvent)=!isEnabled || super.onTouchEvent(event)
@@ -333,13 +350,25 @@ internal object LauncherAutoMenu {
         private var restingTop:Float?=null
         private val screenBounds=activity.windowManager.currentWindowMetrics.bounds
         private val panelWidth=minOf(screenBounds.width()-2*gutter,d(430)).coerceAtLeast(1)
+        private val contentWidth get() = (panelWidth - 2 * contentInset).coerceAtLeast(1)
         private val panelHeight=(screenBounds.height()*.65f).roundToInt()
         private val windowPosition=IntArray(2)
-        private val refreshGlass=Runnable { if(!closing && !disposed){source.resize();glass.invalidateBackdrop()} }
+        private val refreshGlass=Runnable { if(!closing && !disposed){
+            source.resize();glass.invalidateBackdrop();toolbarMaterial.refresh()
+        } }
+        private fun designLayers() = listOf(
+            if (PrefsHelper.iconStroke) PrefsHelper.strokeOpacity else 0,
+            if (PrefsHelper.glyphShadow) PrefsHelper.shadowOpacity else 0,
+            if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeOpacity else 0,
+            PrefsHelper.glyphStrokeWidth, PrefsHelper.glyphStrokeBrightness, PrefsHelper.glyphBottomShade,
+            PrefsHelper.gradientOpacity
+        )
+        private var appliedLayers = designLayers()
         private val changed:(Bundle,Boolean)->Unit={next,ok ->
             if(!closing && !disposed){
                 val read=AutoMenuBridge.hasRead
-                val needsUpdate=available!=ok || (!ok && received!=read) || Auto.defaults.keys.any {next.get(it)!=settings.get(it)} ||
+                val needsUpdate=available!=ok || (!ok && received!=read) || appliedLayers!=designLayers() ||
+                    Auto.defaults.keys.any {next.get(it)!=settings.get(it)} ||
                     next.getBoolean(SettingsProvider.KEY_HAZE_ENABLED)!=settings.getBoolean(SettingsProvider.KEY_HAZE_ENABLED) ||
                     next.get(SettingsProvider.KEY_NATIVE_ICON_DARK)!=settings.get(SettingsProvider.KEY_NATIVE_ICON_DARK)
                 settings=next;available=ok;received=read
@@ -354,8 +383,9 @@ internal object LauncherAutoMenu {
         private fun row()=LinearLayout(activity).apply {gravity=Gravity.CENTER_VERTICAL}
         private fun enabled()=available && value(Auto.ENGINE)==1
         private fun choice(key:String,options:List<Pair<Int,Int>>):FloatingNavigationPill {
-            val pill=FloatingNavigationPill(activity,options.map {s(it.second)},null,true,{glass},inkColor,
-                trackBackdrop=false,compactHeight=36,refract=false,trackTint=0x60242424,selectionTint=0x38ffffff){index ->
+            val pill=FloatingNavigationPill(labels, options.map {s(it.second)}, null, true,
+                labelColor=inkColor, compactHeight=28, refract=false, trackTint=0x66000000,
+                selectionTint=0x52ffffff){index ->
                 choose(key to options[index].first)
             }
             strips.add(Choice(key,options.map {it.first},pill))
@@ -384,27 +414,35 @@ internal object LauncherAutoMenu {
         private fun build(){
             val header=row()
             header.addView(text(s(R.string.ui_auto_launcher_customize),20f).apply {
-                typeface=Typeface.create("sans-serif",Typeface.BOLD)
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                 gravity=Gravity.CENTER_VERTICAL
                 maxLines=1
                 ellipsize=android.text.TextUtils.TruncateAt.END
                 setAutoSizeTextTypeUniformWithConfiguration(12,20,1,TypedValue.COMPLEX_UNIT_SP)
                 isAccessibilityHeading=true
-            },LinearLayout.LayoutParams(0,d(44),1f))
-            listOf(materialButton.button,tintPicker,hazeButton).forEachIndexed {index,button ->
-                header.addView(button,LinearLayout.LayoutParams(d(44),d(44)).apply {marginStart=d(if(index==0)8 else 2)})
+            },LinearLayout.LayoutParams(0,actionSize,1f))
+            for (button in listOf(materialButton.button, tintPicker, hazeButton)) {
+                header.addView(button, LinearLayout.LayoutParams(actionSize, actionSize).apply {
+                    marginStart = controlGap
+                })
             }
             body.addView(header)
             statusSection=section(body,warning)
-            val modes=row().apply {gravity=Gravity.TOP}
-            for((look,title)in listOf(Auto.DEFAULT to R.string.ui_auto_icons_default,Auto.DARK to R.string.ui_auto_icons_dark,
-                Auto.CLEAR to R.string.ui_auto_icons_clear,Auto.TINTED to R.string.ui_auto_icons_tinted)){
-                modes.addView(ModeTile(look,s(title)).also {modeTiles.add(it)},LinearLayout.LayoutParams(0,-2,1f))
+            val modeOptions = listOf(Auto.DEFAULT to R.string.ui_auto_icons_default, Auto.DARK to R.string.ui_auto_icons_dark,
+                Auto.CLEAR to R.string.ui_auto_icons_clear, Auto.TINTED to R.string.ui_auto_icons_tinted)
+            val modes = row().apply { gravity = Gravity.TOP }
+            val tileSize = ((contentWidth - 3 * controlGap) / modeOptions.size).coerceIn(1, d(68))
+            modeOptions.forEachIndexed { index, (look, title) ->
+                val tile = ModeTile(look, s(title), tileSize)
+                modeTiles.add(tile)
+                modes.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = controlGap
+                })
             }
-            controls.addView(modes,LinearLayout.LayoutParams(-1,-2).apply {topMargin=d(8)})
+            controls.addView(modes, LinearLayout.LayoutParams(-1, -2).apply { topMargin = d(12) })
             val colorRows=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL}
             for((component,key,title)in listOf(Triple(0,Auto.HUE,R.string.ui_auto_icons_hue),Triple(1,Auto.SATURATION,R.string.ui_auto_icons_saturation))){
-                val band=ColorBand(activity,component,compact=true,insetDp=0f).apply {
+                val band=ColorBand(controlContext,component,compact=true,insetDp=0f,forceDark=true).apply {
                     contentDescription=s(title)
                     onChange={next,finished ->
                         if(enabled()){
@@ -420,13 +458,15 @@ internal object LauncherAutoMenu {
             val themePill=choice(Auto.THEME,listOf(1 to R.string.ui_icons_light,2 to R.string.ui_icons_dark,0 to R.string.ui_auto_icons_auto))
             val themeTrack=row().apply {
                 gravity=Gravity.CENTER
-                addView(themePill,LinearLayout.LayoutParams((panelWidth-d(40)).coerceIn(1,d(204)),-2))
+                addView(themePill,LinearLayout.LayoutParams(
+                    contentWidth.coerceAtMost(d(204)),
+                    d(36)
+                ))
             }
             themeSection=section(controls,themeTrack,6)
             body.addView(controls,LinearLayout.LayoutParams(-1,-2))
             // Measure optional content once; animation only changes section clips and spacing.
-            val inner=panelWidth-d(40)
-            sections.forEach {it.prepare(inner)}
+            sections.forEach {it.prepare(contentWidth)}
             body.measure(View.MeasureSpec.makeMeasureSpec(panelWidth,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
             baseHeight=body.measuredHeight
             update(false)
@@ -486,6 +526,7 @@ internal object LauncherAutoMenu {
         private fun dispose(){
             if(disposed)return
             disposed=true;AutoMenuBridge.unsubscribe(changed)
+            compositions.dispose()
             handle.stopFollowing()
             main.removeCallbacks(refreshGlass)
             appearanceTransition?.let {
@@ -661,7 +702,8 @@ internal object LauncherAutoMenu {
                 else ->""
             }
             warning.text=message
-            statusSection.prepare(panelWidth-d(40))
+            statusSection.prepare(contentWidth)
+            appliedLayers = designLayers()
             val tint=value(Auto.LOOK)==Auto.TINTED
             val thematic=tint || value(Auto.LOOK)==Auto.CLEAR
             val targets=sections.map {section ->
@@ -682,11 +724,9 @@ internal object LauncherAutoMenu {
             materialButton.bind(value(Auto.MATERIAL),canEdit)
             tintPicker.isEnabled=canEdit
             tintPicker.isSelected=tint && value(Auto.SOURCE)==1
-            tintPicker.alpha=if(canEdit)1f else .4f
             tintPicker.contentDescription=s(if(tintPicker.isSelected)R.string.ui_auto_icons_wallpaper else R.string.ui_auto_icons_manual)
             val supportsHaze=android.os.Build.VERSION.SDK_INT>=33
             hazeButton.isEnabled=canEdit && supportsHaze
-            hazeButton.alpha=if(hazeButton.isEnabled)1f else .4f
             hazeButton.isSelected=supportsHaze && settings.getBoolean(SettingsProvider.KEY_HAZE_ENABLED)
             hazeButton.contentDescription=s(if(!supportsHaze)R.string.ui_auto_launcher_haze_unavailable
                 else if(hazeButton.isSelected)R.string.ui_auto_launcher_haze_off else R.string.ui_auto_launcher_haze_on)
@@ -719,19 +759,7 @@ internal object LauncherAutoMenu {
             val lp=glass.layoutParams
             if(lp.height!=height)glass.layoutParams=lp.apply {this.height=height}
         }
-        private fun headerButton()=ImageButton(activity).apply {
-            scaleType=ImageView.ScaleType.CENTER
-            imageTintList=android.content.res.ColorStateList.valueOf(inkColor)
-            val circle=android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x30ffffff),
-                GradientDrawable().apply {
-                    shape=GradientDrawable.OVAL
-                    setColor(android.content.res.ColorStateList(
-                        arrayOf(intArrayOf(android.R.attr.state_selected),intArrayOf()),
-                        intArrayOf(0x50ffffff,0x26ffffff)))
-                },null)
-            background=InsetDrawable(circle,d(3))
-        }
+        private fun headerButton()=CouiMaterialIconButton(controlContext,inkColor,toolbarMaterial)
         private inner class MaterialButton {
             private var material=-1
             val button=headerButton().apply {
@@ -751,7 +779,7 @@ internal object LauncherAutoMenu {
                 else -> R.string.ui_mode_color
             }
             fun bind(value:Int,enabled:Boolean){
-                button.isEnabled=enabled;button.alpha=if(enabled)1f else .4f
+                button.isEnabled=enabled
                 val current=if(value==Auto.LIQUID && android.os.Build.VERSION.SDK_INT<33)Auto.FROSTED else value
                 if(material==current)return
                 material=current
@@ -784,23 +812,46 @@ internal object LauncherAutoMenu {
             override fun onMeasure(w:Int,h:Int){prepare(View.MeasureSpec.getSize(w));setMeasuredDimension(View.MeasureSpec.getSize(w),View.MeasureSpec.getSize(h))}
             override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int){content.layout(0,0,width,naturalHeight)}
         }
-        private inner class ModeTile(private val look:Int,title:String):LinearLayout(activity){
+        private inner class ModeTile(private val look:Int,title:String,tileSize:Int):LinearLayout(activity){
             private val icon=ModeIcon(look)
-            private val label=text(title,12f).apply {gravity=Gravity.CENTER}
-            private val ring=GradientDrawable().apply {cornerRadius=d(16).toFloat();setStroke(d(2),inkColor);alpha=0}
+            private val label=text(title,12f).apply {
+                gravity=Gravity.CENTER
+                maxLines=2
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                setAutoSizeTextTypeUniformWithConfiguration(9,12,1,TypedValue.COMPLEX_UNIT_SP)
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            private val corner=minOf(d(16).toFloat(),tileSize*.24f)
+            private val selection=GradientDrawable().apply {
+                cornerRadius=corner
+                setColor(0x24ffffff)
+                alpha=0
+            }
             private var selectedState:Boolean?=null
             private var animator:ValueAnimator?=null
             init {
-                orientation=VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;isFocusable=true;contentDescription=title
+                orientation=VERTICAL
+                gravity=Gravity.CENTER_HORIZONTAL
+                isFocusable=true
+                contentDescription=title
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     if(look==Auto.TINTED)choose(Auto.LOOK to look,Auto.SOURCE to 0)else choose(Auto.LOOK to look)
                 }
-                addView(FrameLayout(activity).apply {
-                    addView(icon,FrameLayout.LayoutParams(d(50),d(50),Gravity.CENTER));foreground=ring
+                val previewSize=(tileSize-d(12)).coerceIn(1,d(52))
+                val square=FrameLayout(activity).apply {
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                },LinearLayout.LayoutParams(d(58),d(58)))
-                addView(label,LinearLayout.LayoutParams(-1,d(28)))
+                    isDuplicateParentStateEnabled=true
+                    background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x30ffffff),
+                        LayerDrawable(arrayOf(GradientDrawable().apply {
+                            cornerRadius=corner
+                            setColor(0x1a000000)
+                        },selection)),null)
+                    com.cosmod.launcherglass.ui.ContinuousOutline.apply(this) { corner }
+                    addView(icon,FrameLayout.LayoutParams(previewSize,previewSize,Gravity.CENTER))
+                }
+                addView(square,LinearLayout.LayoutParams(tileSize,tileSize))
+                addView(label,LinearLayout.LayoutParams(-1,d(28)).apply { topMargin=d(2) })
             }
             fun bind(animate:Boolean){
                 icon.settingsChanged(animate)
@@ -808,9 +859,9 @@ internal object LauncherAutoMenu {
                 isSelected=next;label.setTextColor(if(next)inkColor else muted)
                 if(selectedState==next)return
                 selectedState=next;animator?.cancel()
-                if(!animate || !ValueAnimator.areAnimatorsEnabled()){ring.alpha=if(next)255 else 0;return}
-                animator=ValueAnimator.ofInt(ring.alpha,if(next)255 else 0).apply {
-                    duration=180;addUpdateListener {ring.alpha=it.animatedValue as Int};start()
+                if(!animate || !ValueAnimator.areAnimatorsEnabled()){selection.alpha=if(next)255 else 0;return}
+                animator=ValueAnimator.ofInt(selection.alpha,if(next)255 else 0).apply {
+                    duration=180;addUpdateListener {selection.alpha=it.animatedValue as Int};start()
                 }
             }
             fun stop(){animator?.cancel();icon.stop()}
@@ -822,6 +873,7 @@ internal object LauncherAutoMenu {
             private val boundsF=RectF()
             private val platePaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             private val glyphPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            private val stockPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             private val frostPaint=GlassVolume.paint().apply {xfermode=PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)}
             private var node=RenderNode("CherryPick.autoMenuMode").apply {setClipToBounds(true)}
             private var outgoing:RenderNode?=null
@@ -834,12 +886,11 @@ internal object LauncherAutoMenu {
                     Auto.CLEAR ->listOf(value(Auto.THEME))
                     Auto.TINTED ->listOf(Auto.THEME,Auto.SOURCE,Auto.HUE,Auto.SATURATION).map(::value)
                     else ->listOf(look)
-                }
+                } + appliedLayers
                 if(stamp==next)return
                 val colors=com.cosmod.launcherglass.util.AutoIconPalette.resolve(
                     activity,Bundle(settings).apply {putInt(Auto.ENGINE,1);putInt(Auto.LOOK,look)},nativeDark) ?: return
                 stamp=next
-                if(colors==palette)return
                 if(animate && !dirty && node.hasDisplayList() && ValueAnimator.areAnimatorsEnabled()){
                     stop()
                     val old=node
@@ -877,17 +928,20 @@ internal object LauncherAutoMenu {
             override fun onDetachedFromWindow(){stop();node.discardDisplayList();super.onDetachedFromWindow()}
             override fun onDraw(canvas:Canvas){
                 if(palette==null || bounds.isEmpty || !canvas.isHardwareAccelerated)return
-                val mask=sample.plate ?: return
-                val glyph=sample.glyph ?: return
                 if(dirty || !node.hasDisplayList()){
                     val recording=node.beginRecording(width,height)
                     try {
-                        // Frosted shading stays within the opaque swatch. The sheet never shows through it.
-                        val save=recording.saveLayer(boundsF,null)
-                        recording.drawBitmap(mask,null,bounds,platePaint)
-                        recording.drawRect(boundsF,frostPaint)
-                        recording.restoreToCount(save)
-                        recording.drawBitmap(glyph,null,bounds,glyphPaint)
+                        val mask = sample.plate
+                        val glyph = sample.glyph
+                        if (mask != null && glyph != null) {
+                            val save = recording.saveLayer(boundsF, null)
+                            recording.drawBitmap(mask, null, bounds, platePaint)
+                            recording.drawRect(boundsF, frostPaint)
+                            recording.restoreToCount(save)
+                            IconMaterialRenderer.drawDesignLayers(recording, bounds, mask, glyph, glyphPaint)
+                        } else {
+                            recording.drawBitmap(sample.stock, null, bounds, stockPaint)
+                        }
                     }finally{node.endRecording()}
                     dirty=false
                 }

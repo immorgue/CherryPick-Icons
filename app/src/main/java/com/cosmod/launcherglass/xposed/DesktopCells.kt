@@ -26,6 +26,7 @@ internal object DesktopCells {
     private var horizontal=100
     private var vertical=100
     private var iconScale=100
+    var useWorkspaceIconFallback=false
     private fun number(view:View,name:String)=(NativeIconAccess.field(view,name) as? Number)?.toInt() ?: 0
     private fun dock(view:View)=number(view,"mContainerType")==1
     private fun active(view:View)=PrefsHelper.enabled &&
@@ -46,6 +47,14 @@ internal object DesktopCells {
             icons.keys.weakSnapshot().forEach {it.forceLayout();it.requestLayout()}
         }
     }
+
+    fun onUnlocked(window:View) {
+        if(horizontal==100 && vertical==100 && iconScale==100)return
+        cells.keys.weakSnapshot().filter {it.isAttachedToWindow && it.rootView===window && active(it)}.forEach { cell ->
+            container(cell)?.forceLayout()
+            cell.requestLayout()
+        }
+    }
     fun install(loader:ClassLoader) {
         val layout=HookReflection.findClassIfExists("com.android.launcher3.CellLayout",loader) ?: return
         ModuleHooks.hookAllMethods(layout,"onMeasure",object:HookCallback(){
@@ -56,7 +65,9 @@ internal object DesktopCells {
                 val cell=cells[view] ?: return
                 val width=cellWidth(view,cell.width)
                 val height=cellHeight(view,cell.height)
-                if(active(view) && (width!=cell.actualWidth || height!=cell.actualHeight))
+                val drift=(width!=cell.width && number(view,"mCellWidth").let {it>0 && it!=width}) ||
+                    (height!=cell.height && number(view,"mCellHeight").let {it>0 && it!=height})
+                if(active(view) && (width!=cell.actualWidth || height!=cell.actualHeight || drift))
                     HookReflection.callMethod(view,"setCellDimensionsInner",cell.width,cell.height)
             }
             override fun afterHookedMethod(param:MethodHookParam){measuring.set(param.getObjectExtra("cellMeasureBefore") as? View)}
@@ -136,13 +147,13 @@ internal object DesktopCells {
             override fun beforeHookedMethod(param:MethodHookParam){
                 val child=param.args.firstOrNull() as? TextView ?: return
                 if(!bubble.isInstance(child))return
-                resizeDockIcon(child)
+                resizeIcon(child)
             }
         })
         ModuleHooks.hookAllMethods(bubble,"applyCompoundDrawables",object:HookCallback(){
             override fun beforeHookedMethod(param:MethodHookParam){
                 val child=param.thisObject as? TextView ?: return
-                resizeDockIcon(child,rebind=false)
+                resizeIcon(child,rebind=false)
             }
         })
     }
@@ -245,30 +256,32 @@ internal object DesktopCells {
         })
     }
 
-    private fun resizeDockIcon(view:TextView,rebind:Boolean=true) {
+    private fun resizeIcon(view:TextView,rebind:Boolean=true) {
         val cell=(view.parent as? View)?.parent as? View
-        val isDock=cell!=null && dock(cell) && container(cell)===view.parent
+        val containerType=cell?.let {NativeIconAccess.field(it,"mContainerType") as? Number}?.toInt()
+        val onDesktop=cell!=null && container(cell)===view.parent &&
+            (containerType==1 || (useWorkspaceIconFallback && containerType==0))
         val previous=icons[view]
-        if(!isDock && previous==null)return
+        if(!onDesktop && previous==null)return
         try {
             val current=number(view,"mIconSize")
             if(current<=0)return
             val base=if(previous?.applied==current)previous.base else current
-            val percent=if(isDock && PrefsHelper.enabled)iconScale else 100
+            val percent=if(onDesktop && PrefsHelper.enabled)iconScale else 100
             val metrics=cell?.let {cells[it]}
             val width=metrics?.actualWidth ?: cell?.let {number(it,"mCellWidth")} ?: 0
             val height=metrics?.actualHeight ?: cell?.let {number(it,"mCellHeight")} ?: 0
             val available=listOf(width,height).filter {it>0}.minOrNull() ?: view.resources.displayMetrics.widthPixels/4
             val target=DesktopSizing.iconPixels(base,percent,available,(8*view.resources.displayMetrics.density).toInt())
-            if(isDock)icons[view]=Icon(base,target)else icons.remove(view)
+            if(onDesktop)icons[view]=Icon(base,target)else icons.remove(view)
             if(current==target)return
             HookReflection.setIntField(view,"mIconSize",target)
             if(rebind)(NativeIconAccess.field(view,"mIcon") as? Drawable)?.let {
                 HookReflection.callMethod(view,"applyCompoundDrawables",it)
             }
-            GlassLogger.limited("DesktopGeometry","dock-size",100){"Dock icon size: $current -> $target px"}
+            GlassLogger.limited("DesktopGeometry","view-icon-size",100){"Desktop icon size: $current -> $target px (container=$containerType)"}
         }catch(t:Throwable){
-            GlassLogger.limited("DesktopGeometry","dock-size-failed",100){"Dock sizing unavailable: ${t.message}"}
+            GlassLogger.limited("DesktopGeometry","view-size-failed",100){"Desktop icon sizing unavailable: ${t.message}"}
         }
     }
 }

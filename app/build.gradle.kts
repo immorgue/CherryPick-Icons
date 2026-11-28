@@ -1,18 +1,18 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.cosmod.launcherglass"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.cosmod.launcherglass"
         minSdk = 31
         targetSdk = 35
-        versionCode = 541
-        versionName = "0.3.241-dev"
+        versionCode = 553
+        versionName = "0.3.253-dev"
     }
 
     signingConfigs {
@@ -44,12 +44,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         buildConfig = true
+        compose = true
+    }
+
+    androidResources {
+        // LSPosed and the launcher can hold code and resources from different APK versions.
+        additionalParameters.addAll(listOf("--stable-ids", file("stable-drawable-ids.txt").absolutePath))
     }
 
     lint {
@@ -66,4 +68,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
 }

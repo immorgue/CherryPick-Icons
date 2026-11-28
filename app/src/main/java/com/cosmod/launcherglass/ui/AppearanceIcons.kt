@@ -97,6 +97,7 @@ internal object AppearanceIcons {
                 if (appGlyph != null) {
                     // The CherryPick launcher asset contains an opaque grayscale
                     // plate. Isolate the two colored parts of the original logo.
+                    var visible = 0
                     for (index in pixels.indices) {
                         val pixel = pixels[index]
                         val r = Color.red(pixel)
@@ -104,10 +105,12 @@ internal object AppearanceIcons {
                         val b = Color.blue(pixel)
                         val chroma = maxOf(r, g, b) - minOf(r, g, b)
                         val coverage = ((chroma - 10) / 90f).coerceIn(0f, 1f)
-                        pixels[index] = (coverage * Color.alpha(pixel)).roundToInt() shl 24 or 0xffffff
+                        val alpha = (coverage * Color.alpha(pixel)).roundToInt()
+                        if (alpha >= 128) visible++
+                        pixels[index] = alpha shl 24 or 0xffffff
                     }
                     image.setPixels(pixels, 0, size, 0, 0, size, size)
-                    return@takeIf true
+                    return@takeIf visible >= size * size / 50
                 }
                 val opaque = pixels.count { pixel -> Color.alpha(pixel) >= 192 }
                 opaque in (size * size / 16)..(size * size / 2)

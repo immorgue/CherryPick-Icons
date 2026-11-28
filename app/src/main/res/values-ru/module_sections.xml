@@ -11,12 +11,13 @@
     <string name="ui_tile_desktop_detail">Сетка и движение</string>
     <string name="ui_tile_appearance_detail">Обои и профили</string>
     <string name="ui_tile_other_detail">Обновление блюра</string>
+    <string name="ui_tile_fps">%1$d кадр/с</string>
     <string name="ui_desktop_customize">Настройка рабочего стола</string>
     <string name="ui_state_on">Вкл.</string>
     <string name="ui_state_off">Выкл.</string>
     <string name="ui_update_rate">Частота обновления</string>
     <string name="ui_blur_transparency_experiment">Прозрачность размытия (эксперимент)</string>
-    <string name="ui_blur_transparency_experiment_hint">Смешивает размытый и резкий фон до преломления. Для иконок, папок, мультипапок, дока и виджетов. 0% — обычное размытие, 100% — резкий преломлённый фон. Перекрас, окантовка и значки сохраняются.</string>
+    <string name="ui_blur_transparency_experiment_hint" formatted="false">Смешивает размытый и резкий фон до преломления. Для иконок, папок, мультипапок, дока и виджетов. 0% — обычное размытие, 100% — резкий преломлённый фон. Перекрас, окантовка и значки сохраняются.</string>
     <string name="ui_ios_haze">Дымка iOS (исходная)</string>
     <string name="ui_ios_haze_hint">Исходная мягкая оптическая дымка. Эксперимент; требуется Android 13 или новее.</string>
     <string name="ui_reset_all_settings">Сбросить все настройки</string>
@@ -46,4 +47,7 @@
     <string name="ui_coui_color_wallpaper">Под цвет обоев</string>
     <string name="ui_coui_off">Выкл.</string>
     <string name="ui_coui_icon_size">Размер иконок</string>
+    <string name="ui_developer_music_island">Музыкальный островок</string>
+    <string name="ui_developer_diagnostics">Диагностика</string>
+    <string name="ui_developer_rendering">Отрисовка</string>
 </resources>

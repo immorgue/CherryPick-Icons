@@ -11,4 +11,5 @@
     <color name="coui_secondary_text">#A3A3A3</color>
     <color name="coui_divider">#33FFFFFF</color>
     <color name="coui_navigation">#333333</color>
+    <color name="coui_destructive">#FF858B</color>
 </resources>

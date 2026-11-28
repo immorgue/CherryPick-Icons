@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- COUI runtime-shader backdrops are provided only on API 33 and above. -->
+    <uses-sdk tools:overrideLibrary="io.github.suqi8.coui.kmp.blur" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <queries>
@@ -70,6 +73,11 @@
                 <data android:scheme="content" android:mimeType="application/json" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.CouiCatalogActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <receiver
             android:name=".util.BootRestartReceiver"

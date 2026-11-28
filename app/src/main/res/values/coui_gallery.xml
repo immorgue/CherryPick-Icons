@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_coui_gallery">COUI components</string>
+    <string name="ui_coui_catalog_title">Full COUI catalog</string>
+    <string name="ui_coui_catalog_hint">Official demos and parameter reference</string>
+    <string name="ui_coui_catalog_search">Find a component</string>
+    <string name="ui_coui_catalog_examples">Browse all demos</string>
+    <string name="ui_coui_catalog_open_example">Open interactive demo</string>
+    <string name="ui_coui_catalog_empty">No matching components</string>
+    <string name="ui_coui_catalog_license">COUI license</string>
+    <string name="ui_coui_catalog_load_error">Couldn’t open this COUI page.</string>
+    <string name="ui_coui_catalog_retry">Retry</string>
+    <plurals name="ui_coui_catalog_count">
+        <item quantity="one">%d component</item>
+        <item quantity="other">%d components</item>
+    </plurals>
+    <string name="ui_coui_gallery_hint">Try the controls and see the values used in CherryPick. The examples reset each time you open this page.</string>
+    <string name="ui_coui_gallery_controls">Controls</string>
+    <string name="ui_coui_gallery_selection">Selection</string>
+    <string name="ui_coui_gallery_sliders">Sliders and progress</string>
+    <string name="ui_coui_gallery_surfaces">Surfaces and navigation</string>
+    <string name="ui_coui_gallery_overlays">Dialogs and sheets</string>
+    <string name="ui_coui_gallery_tokens">Theme values</string>
+    <string name="ui_coui_gallery_switch">Switch</string>
+    <string name="ui_coui_gallery_switch_spec">%1$d × %2$d dp · Thumb %3$d dp · %4$d ms</string>
+    <string name="ui_coui_gallery_checkbox">Checkbox</string>
+    <string name="ui_coui_gallery_input_hint">Sample text field</string>
+    <string name="ui_coui_gallery_button_spec">Capsule buttons · Minimum height 48 dp</string>
+    <string name="ui_coui_gallery_segmented">Segmented control</string>
+    <string name="ui_coui_gallery_popup">Glass dropdown</string>
+    <string name="ui_coui_gallery_popup_spec">Corner radius %1$d dp</string>
+    <string name="ui_coui_gallery_choice">Single choice</string>
+    <string name="ui_coui_gallery_choice_hint">Selected state uses a 2 dp border and a checkmark.</string>
+    <string name="ui_coui_gallery_continuous">Continuous slider</string>
+    <string name="ui_coui_gallery_slider_spec">Track %1$d dp · Thumb radius %2$d dp</string>
+    <string name="ui_coui_gallery_progress">Progress follows the slider</string>
+    <string name="ui_coui_gallery_stepped">Stepped slider</string>
+    <string name="ui_coui_gallery_step" formatted="false">Range 0–100% · Step 25%</string>
+    <string name="ui_coui_gallery_hsv_spec" formatted="false">Hue 0–360° · Saturation and brightness 0–100%</string>
+    <string name="ui_coui_gallery_shape_sample">Card sample</string>
+    <string name="ui_coui_gallery_corner">Continuous corner radius</string>
+    <string name="ui_coui_gallery_corner_spec">Drag to compare the same card at different radii.</string>
+    <string name="ui_coui_gallery_navigation">Floating navigation</string>
+    <string name="ui_coui_gallery_glass_spec">Glass track and draggable selection</string>
+    <string name="ui_coui_gallery_dialog">Dialog</string>
+    <string name="ui_coui_gallery_loading">Loading indicator</string>
+    <string name="ui_coui_gallery_sheet">Bottom sheet</string>
+    <string name="ui_coui_gallery_panel_spec">Continuous corners 28 dp · Content inset 20 dp</string>
+    <string name="ui_coui_gallery_color_page">Page background</string>
+    <string name="ui_coui_gallery_color_card">Card</string>
+    <string name="ui_coui_gallery_color_raised">Raised surface</string>
+    <string name="ui_coui_gallery_color_primary">Primary</string>
+    <string name="ui_coui_gallery_color_readable">Primary text</string>
+    <string name="ui_coui_gallery_color_muted">Secondary text</string>
+    <string name="ui_coui_gallery_color_divider">Divider</string>
+    <string name="ui_coui_gallery_color_navigation">Navigation surface</string>
+    <string name="ui_coui_gallery_color_selection">Selection</string>
+    <string name="ui_coui_gallery_color_on_primary">Text on primary</string>
+    <string name="ui_coui_gallery_color_accent">Control accent</string>
+    <string name="ui_coui_gallery_type">Typography</string>
+    <string name="ui_coui_gallery_type_spec">Title 20 sp · Row 16 sp · Summary 13 sp</string>
+    <string name="ui_coui_gallery_spacing_spec">Page inset %1$d dp · Group inset %2$d dp · Touch target %3$d dp</string>
+</resources>

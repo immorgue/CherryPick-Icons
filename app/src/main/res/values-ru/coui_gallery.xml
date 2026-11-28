@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_coui_gallery">Компоненты COUI</string>
+    <string name="ui_coui_catalog_title">Полный каталог COUI</string>
+    <string name="ui_coui_catalog_hint">Официальные примеры и справочник по параметрам</string>
+    <string name="ui_coui_catalog_search">Найти компонент</string>
+    <string name="ui_coui_catalog_examples">Все интерактивные примеры</string>
+    <string name="ui_coui_catalog_open_example">Открыть интерактивный пример</string>
+    <string name="ui_coui_catalog_empty">Компоненты не найдены</string>
+    <string name="ui_coui_catalog_license">Лицензия COUI</string>
+    <string name="ui_coui_catalog_load_error">Не удалось открыть страницу COUI.</string>
+    <string name="ui_coui_catalog_retry">Повторить</string>
+    <plurals name="ui_coui_catalog_count">
+        <item quantity="one">%d компонент</item>
+        <item quantity="few">%d компонента</item>
+        <item quantity="many">%d компонентов</item>
+        <item quantity="other">%d компонента</item>
+    </plurals>
+    <string name="ui_coui_gallery_hint">Попробуй элементы управления и посмотри параметры CherryPick. Примеры сбрасываются при повторном открытии страницы.</string>
+    <string name="ui_coui_gallery_controls">Управление</string>
+    <string name="ui_coui_gallery_selection">Выбор</string>
+    <string name="ui_coui_gallery_sliders">Ползунки и прогресс</string>
+    <string name="ui_coui_gallery_surfaces">Поверхности и навигация</string>
+    <string name="ui_coui_gallery_overlays">Диалоги и панели</string>
+    <string name="ui_coui_gallery_tokens">Параметры темы</string>
+    <string name="ui_coui_gallery_switch">Переключатель</string>
+    <string name="ui_coui_gallery_switch_spec">%1$d × %2$d dp · Бегунок %3$d dp · %4$d мс</string>
+    <string name="ui_coui_gallery_checkbox">Флажок</string>
+    <string name="ui_coui_gallery_input_hint">Поле ввода</string>
+    <string name="ui_coui_gallery_button_spec">Кнопки-капсулы · Высота от 48 dp</string>
+    <string name="ui_coui_gallery_segmented">Сегментированный переключатель</string>
+    <string name="ui_coui_gallery_popup">Стеклянное меню</string>
+    <string name="ui_coui_gallery_popup_spec">Радиус углов %1$d dp</string>
+    <string name="ui_coui_gallery_choice">Одиночный выбор</string>
+    <string name="ui_coui_gallery_choice_hint">Выбранный вариант отмечен рамкой 2 dp и галочкой.</string>
+    <string name="ui_coui_gallery_continuous">Плавный ползунок</string>
+    <string name="ui_coui_gallery_slider_spec">Дорожка %1$d dp · Радиус бегунка %2$d dp</string>
+    <string name="ui_coui_gallery_progress">Индикатор следует за ползунком</string>
+    <string name="ui_coui_gallery_stepped">Ступенчатый ползунок</string>
+    <string name="ui_coui_gallery_step" formatted="false">Диапазон 0–100% · Шаг 25%</string>
+    <string name="ui_coui_gallery_hsv_spec" formatted="false">Оттенок 0–360° · Насыщенность и яркость 0–100%</string>
+    <string name="ui_coui_gallery_shape_sample">Образец карточки</string>
+    <string name="ui_coui_gallery_corner">Радиус плавных углов</string>
+    <string name="ui_coui_gallery_corner_spec">Подвигай ползунок, чтобы сравнить разные закругления карточки.</string>
+    <string name="ui_coui_gallery_navigation">Плавающая навигация</string>
+    <string name="ui_coui_gallery_glass_spec">Стеклянная подложка и перетаскиваемый индикатор</string>
+    <string name="ui_coui_gallery_dialog">Диалог</string>
+    <string name="ui_coui_gallery_loading">Индикатор загрузки</string>
+    <string name="ui_coui_gallery_sheet">Нижняя панель</string>
+    <string name="ui_coui_gallery_panel_spec">Плавные углы 28 dp · Отступ внутри 20 dp</string>
+    <string name="ui_coui_gallery_color_page">Фон страницы</string>
+    <string name="ui_coui_gallery_color_card">Карточка</string>
+    <string name="ui_coui_gallery_color_raised">Приподнятая поверхность</string>
+    <string name="ui_coui_gallery_color_primary">Основной цвет</string>
+    <string name="ui_coui_gallery_color_readable">Основной текст</string>
+    <string name="ui_coui_gallery_color_muted">Вторичный текст</string>
+    <string name="ui_coui_gallery_color_divider">Разделитель</string>
+    <string name="ui_coui_gallery_color_navigation">Фон навигации</string>
+    <string name="ui_coui_gallery_color_selection">Выделение</string>
+    <string name="ui_coui_gallery_color_on_primary">Текст на основном цвете</string>
+    <string name="ui_coui_gallery_color_accent">Акцент элементов управления</string>
+    <string name="ui_coui_gallery_type">Типографика</string>
+    <string name="ui_coui_gallery_type_spec">Заголовок 20 sp · Строка 16 sp · Подпись 13 sp</string>
+    <string name="ui_coui_gallery_spacing_spec">Отступ страницы %1$d dp · Отступ группы %2$d dp · Зона нажатия %3$d dp</string>
+</resources>

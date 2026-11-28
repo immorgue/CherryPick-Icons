@@ -43,7 +43,7 @@ internal class CouiSwitch(context: Context, private val accent: Int) : CompoundB
             return
         }
         motion = ValueAnimator.ofFloat(thumbPosition, target).apply {
-            duration = 200L
+            duration = MOTION_MS
             interpolator = CherryMotion
             addUpdateListener {
                 thumbPosition = it.animatedValue as Float
@@ -56,16 +56,17 @@ internal class CouiSwitch(context: Context, private val accent: Int) : CompoundB
     override fun onDraw(canvas: Canvas) {
         val middleX = width / 2f
         val middleY = height / 2f
-        val radius = 12 * density
+        val radius = TRACK_HEIGHT_DP * density / 2
+        val halfWidth = TRACK_WIDTH_DP * density / 2
         paint.color = ColorUtils.blendARGB(offColor, accent, thumbPosition)
         paint.alpha = if (!isEnabled) 76 else if (isPressed) 200 else 255
-        canvas.drawRoundRect(middleX - 22 * density, middleY - radius,
-            middleX + 22 * density, middleY + radius, radius, radius, paint)
+        canvas.drawRoundRect(middleX - halfWidth, middleY - radius,
+            middleX + halfWidth, middleY + radius, radius, radius, paint)
         val directionalPosition = if (layoutDirection == LAYOUT_DIRECTION_RTL) 1f - thumbPosition else thumbPosition
         paint.color = ColorUtils.blendARGB(Color.WHITE,activeThumb,thumbPosition)
         paint.alpha = if (isEnabled) 255 else 140
         canvas.drawCircle(middleX + (directionalPosition - .5f) * 20 * density,
-            middleY, 9 * density, paint)
+            middleY, THUMB_DIAMETER_DP * density / 2, paint)
     }
 
     override fun onDetachedFromWindow() {
@@ -73,5 +74,12 @@ internal class CouiSwitch(context: Context, private val accent: Int) : CompoundB
         motion = null
         thumbPosition = if (isChecked) 1f else 0f
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        const val TRACK_WIDTH_DP = 44
+        const val TRACK_HEIGHT_DP = 24
+        const val THUMB_DIAMETER_DP = 18
+        const val MOTION_MS = 200L
     }
 }

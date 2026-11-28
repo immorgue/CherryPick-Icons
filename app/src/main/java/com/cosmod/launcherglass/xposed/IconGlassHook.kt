@@ -25,13 +25,12 @@ object IconGlassHook {
     private val previewTransform=ThreadLocal<Matrix?>()
     private val previewCanvas=ThreadLocal<Canvas?>()
     private val folderPreview=ThreadLocal<Boolean>()
+    private val previewPage=ThreadLocal<PreviewPagePose>()
     internal fun previewCaptureMatrix(canvas:Canvas):Matrix? =
         if(folderPreview.get()==true)PreviewCoordinates.matrix(canvas,previewCanvas.get(),previewTransform.get())else null
     private val previewSizeLogs=HashSet<String>()
-    private val previewPageClocks=WeakHashMap<Drawable,SampleFrameClock>()
+    private val previewPages=WeakHashMap<Drawable,PreviewPagePose>()
     private val returnedPreviewOwners=WeakHashMap<View,Boolean>()
-    private val previewPaging=WeakHashMap<Drawable,Boolean>()
-    private val previewPageMatrices=WeakHashMap<Drawable,Matrix>()
     private fun bindPreviewItem(params:Any,owner:View?,depth:Int=0){
         if(depth>3)return
         val item=NativeIconAccess.field(params,"item")
@@ -633,7 +632,8 @@ object IconGlassHook {
                     val mini=MiniIconRefresh.isMini(preview,rect.width(),rect.height(),bounds.width(),bounds.height())
                     if(preview && PrefsHelper.optimizeMiniIcons && previewSizeLogs.add("${owner.javaClass.name}:${owner.width}x${owner.height}:$mini:${folderPreview.get()==true}"))
                         GlassLogger.i("MaterialEngine","Folder preview pacing: host=${owner.javaClass.simpleName}/${owner.width}x${owner.height}, local=${rect.width()}x${rect.height()}, native=${bounds.width()}x${bounds.height()}, mini=$mini, limit=${MiniIconRefresh.fps(PrefsHelper.liveFps,mini,PrefsHelper.optimizeMiniIcons)} FPS")
-                    IconMaterialRenderer.Binding(owner,identity,rect,a.screenW,a.screenH,mini,materialAlpha,foreign=foreign)
+                    IconMaterialRenderer.Binding(owner,identity,rect,a.screenW,a.screenH,mini,materialAlpha,
+                        foreign=foreign, previewPage=previewPage.get())
                 }else null
                 val layer=if(materialAlpha<255)canvas.saveLayerAlpha(RectF(bounds),materialAlpha)else canvas.save()
                 try {render(canvas,bounds,parts,a,wallpaper(a),binding)}finally{canvas.restoreToCount(layer)}
@@ -823,40 +823,37 @@ object IconGlassHook {
                 param.setObjectExtra("priorPreviewCanvas",previewCanvas.get())
                 param.setObjectExtra("previewTransformSet",true)
                 param.setObjectExtra("priorFolderPreview",folderPreview.get())
+                param.setObjectExtra("priorPreviewPage",previewPage.get())
                 folderPreview.set(true)
                 previewTransform.set(matrix)
                 previewCanvas.set(canvas)
                 try {
                     val drawable=param.thisObject as? Drawable ?: return
                     val owner=host(drawable) ?: return
-                    bindPreviewContainer(drawable,owner)
+                    val snapshot=TransitionCapture.captures(canvas)
+                    if(canvas.isHardwareAccelerated && !snapshot && Looper.myLooper()==Looper.getMainLooper()){
+                        val page=previewPages.getOrPut(drawable,::PreviewPagePose)
+                        if(page.update(matrix) && NativeIconAccess.call(owner,"isScrolling")!=true)
+                            owner.rootView.postInvalidateOnAnimation()
+                        previewPage.set(page)
+                    }else previewPage.remove()
                     val old=previews[drawable]
-                    val scrolling=NativeIconAccess.call(owner,"isScrolling")==true
-                    val wasScrolling=previewPaging.put(drawable,scrolling)==true
-                    val clock=previewPageClocks.getOrPut(drawable){SampleFrameClock()}
-                    val now=System.nanoTime();val fps=minOf(PrefsHelper.liveFps.coerceIn(1,60),30)
-                    // OEM moves the cached page node outside its recording.
-                    // Its saved sampler coordinates otherwise stay at the old
-                    // page position throughout an internal folder swipe.
-                    val pageMoved=(scrolling && previewPageMatrices[drawable]!=matrix && clock.remainingNs(now,fps)==0L) || (wasScrolling && !scrolling)
-                    if(old==null || old.revision!=revision || pageMoved || returnedPreviewOwners.remove(owner)==true || TransitionCapture.captures(canvas)){
+                    // Native page transforms advance independently. Only its wallpaper nodes need new samples.
+                    if(old==null || old.revision!=revision || returnedPreviewOwners.remove(owner)==true || snapshot){
+                        bindPreviewContainer(drawable,owner)
                         HookReflection.setBooleanField(drawable,"mInvalid",true)
                         previews[drawable]=PreviewStamp(revision,null,0,0)
-                        clock.record(now,fps)
-                        previewPageMatrices[drawable]=Matrix(matrix)
-                        if(pageMoved){
-                            android.os.Trace.beginSection("CherryPick.folderPageRecord")
-                            param.setObjectExtra("pageRecordTrace",true)
-                        }
+                    } else if(NativeIconAccess.field(drawable,"mInvalid")==true){
+                        bindPreviewContainer(drawable,owner)
                     }
                 }catch(t:Throwable){GlassLogger.e("MaterialEngine","Preview material refresh failed",t)}
             }
             override fun afterHookedMethod(param:MethodHookParam){
-                if(param.getObjectExtra("pageRecordTrace")==true)android.os.Trace.endSection()
                 if(param.getObjectExtra("previewTransformSet")==true){
                     previewTransform.set(param.getObjectExtra("priorPreviewTransform") as? Matrix)
                     previewCanvas.set(param.getObjectExtra("priorPreviewCanvas") as? Canvas)
                     folderPreview.set(param.getObjectExtra("priorFolderPreview") as? Boolean)
+                    previewPage.set(param.getObjectExtra("priorPreviewPage") as? PreviewPagePose)
                 }
             }
         })

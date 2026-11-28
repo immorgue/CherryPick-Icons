@@ -93,6 +93,8 @@ internal object DesktopGeometry {
                  (icons?.name=="to5" && method.name=="b" && method.parameterTypes.contentEquals(arrayOf(IntArray::class.java))))
         }
         sizing.forEach {HookRuntime.hookMethod(it,iconHook)}
+        // 17.5.5 Global moves the icon calculation to an obfuscated contract.
+        DesktopCells.useWorkspaceIconFallback=sizing.isEmpty()
         if(sizing.isEmpty())GlassLogger.i("DesktopGeometry","Native icon size contract unavailable")
         for(method in listOf("getDimensionPixelSize","getDimensionPixelOffset"))
             HookReflection.findAndHookMethod(Resources::class.java,method,Int::class.javaPrimitiveType,object:HookCallback(){

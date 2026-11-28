@@ -27,14 +27,14 @@ internal class UiLiquidGlass(
     private val foreground:View?=null,
     refract:Boolean=true
 ) : View(context) {
-    enum class Surface { REGULAR, LIQUID_SHEET, TAB_TRACK, TAB_THUMB }
+    enum class Surface { REGULAR, COUI_BOTTOM_SHEET, TAB_TRACK, TAB_THUMB }
     private val density = resources.displayMetrics.density
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val sheet = initialSurface == Surface.LIQUID_SHEET
+    private val sheet = initialSurface == Surface.COUI_BOTTOM_SHEET
     private val radius get() = min(radiusDp * density, min(width, height) / 2f)
-    private val margin = (density * (if(sheet)56f else 32f)).roundToInt()
+    private val margin = if (sheet) CouiBottomSheetMaterial.backdropMargin else (density * 32f).roundToInt()
     private val scene = RenderNode("CherryPick.uiGlassBackdrop")
-    private val lens = if (refract && Build.VERSION.SDK_INT >= 33) LiquidGlassShader.createLifted() else null
+    private val lens = if (refract && !sheet && Build.VERSION.SDK_INT >= 33) LiquidGlassShader.createLifted() else null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
@@ -43,6 +43,7 @@ internal class UiLiquidGlass(
     private var contour:Bitmap?=null
     private val ownLocation = IntArray(2)
     private val sourceLocation = IntArray(2)
+    private var externalPosition: Point? = null
     private var recordedX = Int.MIN_VALUE
     private var recordedY = Int.MIN_VALUE
     private var recordedScaleX = Float.NaN
@@ -78,6 +79,21 @@ internal class UiLiquidGlass(
     fun invalidateBackdrop() {
         needsCapture = true
         invalidate()
+    }
+
+    /** Draw the same lens in a Compose slot whose position comes from LayoutCoordinates. */
+    fun drawAt(canvas: Canvas, x: Int, y: Int, w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val position = externalPosition ?: Point().also { externalPosition = it }
+        if (position.x != x || position.y != y) {
+            position.set(x, y)
+            needsCapture = true
+        }
+        if (w != width || h != height) {
+            measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+            layout(0, 0, w, h)
+        }
+        onDraw(canvas)
     }
 
     private fun scrollStamp(view: View): Int {
@@ -118,13 +134,8 @@ internal class UiLiquidGlass(
             val image = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8)
             Canvas(image).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
             mask=BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
-            contour=if(radius<min(w,h)*.499f) {
-                // Keep the silhouette at full resolution and sample the sheet's broad lens at dp resolution.
-                val fieldScale=if(sheet)min(.5f,1f/density)else 1f
-                val fieldMask=if(fieldScale<1f)Bitmap.createScaledBitmap(image,
-                    (w*fieldScale).roundToInt().coerceAtLeast(1),(h*fieldScale).roundToInt().coerceAtLeast(1),true)else image
-                com.cosmod.launcherglass.xposed.GlassGeometry.contourField(fieldMask)
-            } else null
+            contour = if (radius < min(w, h) * .499f)
+                com.cosmod.launcherglass.xposed.GlassGeometry.contourField(image) else null
         }
         configureOptics()
         needsCapture = true
@@ -136,14 +147,18 @@ internal class UiLiquidGlass(
         val wrapperWidth = w + margin * 2
         val wrapperHeight = h + margin * 2
         scene.setPosition(-margin, -margin, w + margin, h + margin)
+        if (sheet) {
+            scene.setRenderEffect(CouiBottomSheetMaterial.effect)
+            return
+        }
         val optics=when(initialSurface){
             Surface.REGULAR ->KyantOptics(if(selection)30 else 24,if(selection)22 else 17,28,0,108)
-            Surface.LIQUID_SHEET ->lensDp(19f,26f,15,0,90)
+            Surface.COUI_BOTTOM_SHEET -> null
             Surface.TAB_TRACK ->lensDp(12f,10f,25,0,105)
             Surface.TAB_THUMB ->lensDp(20f,14f,31,0,105)
         }
         val blurDp=when(initialSurface){
-            Surface.LIQUID_SHEET ->10f
+            Surface.COUI_BOTTOM_SHEET -> 0f
             Surface.TAB_TRACK ->8f
             Surface.TAB_THUMB ->0f
             Surface.REGULAR ->if(selection)5f else 9f
@@ -174,7 +189,9 @@ internal class UiLiquidGlass(
         try {
             recording.drawColor(backdropColor ?: if(sheet)0xff4b4b4b.toInt()else if(dark)Color.BLACK else 0xfff1f1f1.toInt())
             if (behind != null && behind !== this) {
-                getLocationOnScreen(ownLocation)
+                val screen = externalPosition
+                if (screen == null) getLocationOnScreen(ownLocation)
+                else { ownLocation[0] = screen.x; ownLocation[1] = screen.y }
                 behind.getLocationOnScreen(sourceLocation)
                 recordedX = ownLocation[0] - sourceLocation[0]
                 recordedY = ownLocation[1] - sourceLocation[1]
@@ -216,7 +233,8 @@ internal class UiLiquidGlass(
         if (canvas.isHardwareAccelerated) canvas.drawRenderNode(scene)
         paint.shader = null
         paint.color = tintColor ?: when(initialSurface){
-            Surface.LIQUID_SHEET ->if(canvas.isHardwareAccelerated)0x38606060 else 0xc0484848.toInt()
+            Surface.COUI_BOTTOM_SHEET -> if (canvas.isHardwareAccelerated) Color.TRANSPARENT
+                else CouiBottomSheetMaterial.fallbackColor
             Surface.TAB_TRACK ->if(dark)0x8016181d.toInt()else 0x88f5f5fa.toInt()
             Surface.TAB_THUMB ->if(dark)0x39ffffff else 0x65ffffff
             Surface.REGULAR ->if(dark)(if(selection)0x42ffffff else 0x69303030)else

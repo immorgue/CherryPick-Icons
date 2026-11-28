@@ -78,12 +78,15 @@ object IconMaterialRenderer {
      * [foreign]: an OEM decoration (edit-mode select dot) records this element
      * again into its own node; [local] is then relative to that node.
      */
-    data class Binding(val view:View,val drawable:Drawable,val local:RectF,val screenW:Int,val screenH:Int,val mini:Boolean=false,val alpha:Int=255,val lift:Boolean=true,val foreign:Boolean=false,val origin:View?=DragPreviewMaterial.sourceContext())
+    data class Binding(val view:View,val drawable:Drawable,val local:RectF,val screenW:Int,val screenH:Int,val mini:Boolean=false,val alpha:Int=255,val lift:Boolean=true,val foreign:Boolean=false,val origin:View?=DragPreviewMaterial.sourceContext(),val previewPage:PreviewPagePose?=null)
     private class Sampler(val node:RenderNode,var material:Material,var local:RectF,var screenW:Int,var screenH:Int,var style:GlassStyle){
         val world=Matrix()
         var worldValid=false
         var scroll=Float.NaN
         var plateNode:RenderNode?=null
+        var previewPage:PreviewPagePose?=null
+        var pageLocal:RectF?=null
+        var pageRevision=-1L
         var wallpaper:Bitmap?=null
         var source:RectF?=null
         var filter:ColorFilter?=null
@@ -376,7 +379,8 @@ object IconMaterialRenderer {
         val fade=if(blending)StaticBlurTiming.returnProgress(nowNs-sampler.returnStartedNs,sampler.returnFromLive)else 1f
         val swipe=com.cosmod.launcherglass.util.LiveBlurEngine.isWorkspaceScrolling &&
             !NativeSurfaceLive.isSampling && isWorkspaceSample(view,sampler.origin?.get())
-        val fps=sampleFps(swipe && !blending,sampler.mini)
+        val globalFps=sampleFps(swipe && !blending,sampler.mini)
+        val fps=if(sampler.previewPage!=null)minOf(30,globalFps)else globalFps
         val smoothTail=PrefsHelper.swipeLead && PrefsHelper.smoothSwipeLead && !swipe
         val compatible=sampler.wallpaper===wallpaper && sampler.appliedStyle==style
         val allowTail=compatible && !NativeSurfaceLive.isSampling &&
@@ -492,13 +496,18 @@ object IconMaterialRenderer {
                 folderImage ?: (com.cosmod.launcherglass.util.WallpaperHelper.getFolderWallpaper(view.context) ?: wallpaper).also {folderImage=it}
             }else wallpaper
             val parent=ParentBackdrop.resolve(scope,drawable,image,includeHidden=sampler.origin?.get()!=null)
-            if(sampler.returnEffect==null && !sampler.staticHeld && sampler.staticReturn==NativeSurfaceLive.staticFlightReturn && !sampler.predictionApplied && sampler.worldValid && sampler.world==world && sampler.scroll==scroll && sampler.wallpaper===image && sampler.appliedStyle==sampler.style && sampler.backdropRevision==(parent?.revision ?: 0L)){
+            val page=sampler.previewPage
+            val pageRevision=page?.revision ?: -1L
+            if(sampler.returnEffect==null && !sampler.staticHeld && sampler.staticReturn==NativeSurfaceLive.staticFlightReturn && !sampler.predictionApplied && sampler.worldValid && sampler.world==world && sampler.scroll==scroll && sampler.wallpaper===image && sampler.appliedStyle==sampler.style && sampler.backdropRevision==(parent?.revision ?: 0L) && sampler.pageRevision==pageRevision){
                 sampler.staticReturn=NativeSurfaceLive.staticFlightReturn
                 continue
             }
-            val rect=RectF(sampler.local);world.mapRect(rect)
+            val pageLocal=sampler.pageLocal
+            val rect=if(page!=null && pageLocal!=null)RectF(pageLocal).also(page::place)else RectF(sampler.local)
+            world.mapRect(rect)
             if(samplerEffect(sampler,image,WallpaperFootprint.source(image,sampler.screenW,sampler.screenH,rect),nowNs,view,parent,correctWorkspacePose)){
                 sampler.world.set(world);sampler.worldValid=true;sampler.scroll=scroll
+                sampler.pageRevision=pageRevision
             }
         }
         // Also re-record the owner once: a native folder preview can have lost
@@ -525,21 +534,29 @@ object IconMaterialRenderer {
                 }
                 target.restoreToCount(save)
             }
-            if(PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0){
-                target.drawBitmap(GlassGeometry.rim(plateMask),null,local,Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-            }
             val flatPicture=parts.origin==IconOrigin.ARTWORK && PrefsHelper.iconPalette.autoLook>=0
-            if(!flatPicture && PrefsHelper.glyphShadow && PrefsHelper.shadowOpacity>0){
-                GlyphShadowHelper.getOrCreateShadow(parts.glyphBitmap)?.let {shadow ->
-                    val sx=local.width().toFloat()/parts.glyphBitmap.width;val sy=local.height().toFloat()/parts.glyphBitmap.height
-                    val x=shadow.offsetX*sx;val y=shadow.offsetY*sy+(local.height()*.016f).coerceAtLeast(2f)
-                    target.drawBitmap(shadow.bitmap,null,RectF(x,y,x+shadow.bitmap.width*sx,y+shadow.bitmap.height*sy),Paint(Paint.FILTER_BITMAP_FLAG).apply {alpha=175*PrefsHelper.shadowOpacity/100})
-                }
-            }
-            val glyphPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            if(flatPicture)target.drawBitmap(parts.glyphBitmap,null,local,glyphPaint)
-            else GlyphMaterialRenderer.draw(target,local,parts.glyphBitmap,glyphPaint)
+            drawDesignLayers(target, local, plateMask, parts.glyphBitmap,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG), decorateGlyph = !flatPicture)
         }
+    }
+
+    internal fun drawDesignLayers(canvas: Canvas, bounds: Rect, plateMask: Bitmap, glyph: Bitmap, glyphPaint: Paint,
+        decorateGlyph: Boolean = true) {
+        if (PrefsHelper.iconStroke && PrefsHelper.strokeOpacity > 0) {
+            canvas.drawBitmap(GlassGeometry.rim(plateMask), null, bounds, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        }
+        if (decorateGlyph && PrefsHelper.glyphShadow && PrefsHelper.shadowOpacity > 0) {
+            GlyphShadowHelper.getOrCreateShadow(glyph)?.let { shadow ->
+                val sx = bounds.width().toFloat() / glyph.width
+                val sy = bounds.height().toFloat() / glyph.height
+                val x = bounds.left + shadow.offsetX * sx
+                val y = bounds.top + shadow.offsetY * sy + (bounds.height() * .016f).coerceAtLeast(2f)
+                canvas.drawBitmap(shadow.bitmap, null, RectF(x, y, x + shadow.bitmap.width * sx, y + shadow.bitmap.height * sy),
+                    Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 175 * PrefsHelper.shadowOpacity / 100 })
+            }
+        }
+        if (decorateGlyph) GlyphMaterialRenderer.draw(canvas, bounds, glyph, glyphPaint)
+        else canvas.drawBitmap(glyph, null, bounds, glyphPaint)
     }
 
     fun draw(
@@ -684,6 +701,9 @@ object IconMaterialRenderer {
                         sampler.source=null;sampler.wallpaper=null;sampler.appliedStyle=null;sampler.worldValid=false
                     }
                     if(sampler.local!=binding.local){sampler.local.set(binding.local);sampler.worldValid=false}
+                    sampler.previewPage=binding.previewPage
+                    sampler.pageLocal=binding.previewPage?.local(binding.local)
+                    sampler.pageRevision=-1L
                     if(sampler.screenW!=binding.screenW || sampler.screenH!=binding.screenH){
                         sampler.screenW=binding.screenW;sampler.screenH=binding.screenH
                         sampler.source=null;sampler.worldValid=false

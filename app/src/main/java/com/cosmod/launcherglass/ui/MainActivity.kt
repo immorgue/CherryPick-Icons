@@ -16,7 +16,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -34,9 +33,9 @@ import com.cosmod.launcherglass.util.GlassLogger
 import com.cosmod.launcherglass.util.SuUtil
 import com.cosmod.launcherglass.util.LsposedScopeStatus
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.slider.Slider
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.materialswitch.MaterialSwitch
 import java.util.concurrent.Executors
@@ -60,7 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var activeShell:View?=null
     private var visibleScreen=SettingsScreen.HOME
     private val scrollOffsets=mutableMapOf<SettingsScreen,Int>()
-    private var bottomPill:FloatingNavigationPill?=null
+    private var bottomPill:CouiFloatingNavigationBar?=null
     private var moduleRestart:View?=null
     private var folderExpanded=true
     private var dockExpanded=false
@@ -74,7 +73,7 @@ class MainActivity : AppCompatActivity() {
     private var previewGlyphs: List<AppearanceIcons.Sample> = emptyList()
     private val visiblePreviews = mutableListOf<ModuleAppearancePreview>()
     private val appPreviewIcon by lazy { AppearanceIcons.app(this) }
-    private val modulePreviewImages by lazy { ModuleTilePreview.Images(resources) }
+    private val modulePreviewImages by lazy { ModuleTilePreview.Images() }
     private var systemInsets = androidx.core.graphics.Insets.NONE
     private var glassHeaderInset: ((Int) -> Unit)? = null
     private var headerGlass: CouiScrollGlass? = null
@@ -297,30 +296,29 @@ class MainActivity : AppCompatActivity() {
         parent.addView(child, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top); bottomMargin = dp(bottom) })
     }
     private fun space(parent: LinearLayout, height: Int) { parent.addView(Space(this), LinearLayout.LayoutParams(1, dp(height))) }
+    private fun groupHeading(parent: LinearLayout, label: Int, top: Int = 0) {
+        add(parent, text(getString(label), 13f, muted = true).apply {
+            isAccessibilityHeading = true
+            setPaddingRelative(dp(CouiGeometry.PAGE_INSET_DP), 0, dp(CouiGeometry.PAGE_INSET_DP), 0)
+        }, top = top, bottom = 8)
+    }
     private fun haptic(view: View, tick: Boolean = false) {
         view.performHapticFeedback(if (tick) HapticFeedbackConstants.CLOCK_TICK else HapticFeedbackConstants.CONFIRM)
     }
-    private fun card(content: View, inner: Boolean = false, contentInset: Int = 0): MaterialCardView = (if(useCoui) CouiCardView(this) else MaterialCardView(this)).apply {
-        cardElevation = 0f
-        if (useCoui && contentInset > 0) {
-            val inset = dp(contentInset)
-            setContentPadding(0, inset, 0, inset)
-        }
-        if (useCoui) {
-            radius = dp(if (inner) 14 else 22).toFloat()
-            strokeWidth = 0
-            setCardBackgroundColor(color(M.attr.colorSurfaceContainer))
-            doOnLayout {
-                val outer = CouiGeometry.cardRadius(this)
-                radius = if (inner) CouiGeometry.insetRadius(outer, dp(8).toFloat()) else outer
-            }
-            ContinuousOutline.apply(this) { radius }
-        } else {
+    private fun card(content: View, inner: Boolean = false, contentInset: Int = 0): MaterialCardView =
+        if (useCoui) CouiCardView.group(this, content, inner, contentInset) else MaterialCardView(this).apply {
+            cardElevation = 0f
             radius = dp(if (inner) 20 else 28).toFloat()
             strokeWidth = 0
             setCardBackgroundColor(color(if (inner) M.attr.colorSurfaceContainerHigh else M.attr.colorSurfaceContainerLow))
+            addView(content)
         }
-        addView(content)
+
+    private fun actionButton(primary: Boolean = false): MaterialButton = when {
+        useCoui -> CouiActionButton(this,
+            if (primary) CouiActionButton.Emphasis.PRIMARY else CouiActionButton.Emphasis.SECONDARY)
+        primary -> MaterialButton(this)
+        else -> MaterialButton(this, null, M.attr.materialButtonOutlinedStyle)
     }
     private fun divider(parent: LinearLayout) {
         parent.addView(View(this).apply { setBackgroundColor(color(M.attr.colorOutlineVariant)) },
@@ -401,6 +399,16 @@ class MainActivity : AppCompatActivity() {
         refreshControls()
     }
     private fun showLanguageDialog(view: View) {
+        if (useCoui) {
+            val selected = if (UiLanguage.tag(this) == "ru") 0 else 1
+            couiPopup(view, listOf(0 to "Русский", 1 to "English"), selected) { index ->
+                if (index != selected) {
+                    UiLanguage.choose(this, if (index == 0) "ru" else "en")
+                    recreate()
+                }
+            }
+            return
+        }
         MaterialAlertDialogBuilder(this).setTitle(getString(R.string.ui_language))
             .setSingleChoiceItems(arrayOf("Русский","English"),if(UiLanguage.tag(this)=="ru")0 else 1) { dialog,index ->
                 haptic(view);UiLanguage.choose(this,if(index==0)"ru" else "en");dialog.dismiss();recreate()
@@ -432,15 +440,16 @@ class MainActivity : AppCompatActivity() {
         views.forEach { addView(it) }
     } else ConnectedActions(this, views)
 
-    private fun rowRipple(view: View) {
+    private fun rowRipple(view: View, foreground: Boolean = false) {
         if (useCoui) {
-            view.background = android.graphics.drawable.StateListDrawable().apply {
+            val highlight = android.graphics.drawable.StateListDrawable().apply {
                 val fill = (onSurface and 0xffffff) or 0x16000000
                 addState(intArrayOf(android.R.attr.state_pressed), android.graphics.drawable.ColorDrawable(fill))
                 addState(intArrayOf(android.R.attr.state_focused), android.graphics.drawable.ColorDrawable(fill))
                 addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
                 setEnterFadeDuration(50); setExitFadeDuration(160)
             }
+            if (foreground) view.foreground = highlight else view.background = highlight
             return
         }
         val value = android.util.TypedValue()
@@ -461,6 +470,7 @@ class MainActivity : AppCompatActivity() {
         SettingsScreen.WALLPAPERS -> getString(R.string.ui_nav_wallpapers)
         SettingsScreen.BEHAVIOR -> getString(R.string.ui_nav_behavior)
         SettingsScreen.DEVELOPER -> getString(R.string.ui_developer_mode)
+        SettingsScreen.COUI_GALLERY -> getString(R.string.ui_coui_gallery)
         SettingsScreen.ANIMATIONS -> getString(R.string.ui_app_animation_title)
         SettingsScreen.ICON_STUDIO -> getString(R.string.ui_group_icons)
         SettingsScreen.WORKSPACE -> getString(R.string.ui_group_workspace)
@@ -485,7 +495,7 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(64)
             setTitleTextAppearance(context, M.style.TextAppearance_Material3_TitleLarge)
             setTitleTextColor(onSurface)
-            if (navigation.canGoBack) {
+            if (!rootTab() && navigation.canGoBack) {
                 setNavigationIcon(R.drawable.ic_arrow_back)
                 navigationIcon?.mutate()?.setTint(onSurface)
                 navigationContentDescription = getString(R.string.ui_back)
@@ -513,23 +523,16 @@ class MainActivity : AppCompatActivity() {
     private fun bottomInset() = if (useCoui) systemInsets.bottom else 0
 
     private fun couiChromeButton(icon: Int, label: Int, primaryAction: Boolean = false,
-        action: (View) -> Unit): View = FrameLayout(this).apply {
-        val inset = dp(4)
-        if (primaryAction) background = android.graphics.drawable.InsetDrawable(
-            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(controlAccent) }, inset)
-        else addView(UiLiquidGlass(this@MainActivity, { currentScroll }, 20f),
-            FrameLayout.LayoutParams(-1, -1).apply { setMargins(inset, inset, inset, inset) })
-        addView(AppCompatImageView(context).apply {
-            setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(if (primaryAction) Color.WHITE else onSurface)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        action: (View) -> Unit): View = CouiIconButton(this, if (primaryAction) Color.WHITE else onSurface,
+        if (primaryAction) controlAccent else chromeGlassTint(), if (primaryAction) null else { { currentScroll } }
+    ).apply {
+        setImageResource(icon)
         contentDescription = getString(label)
-        isFocusable = true
-        foreground = RippleDrawable(ColorStateList.valueOf((onSurface and 0xffffff) or 0x14000000),
-            null, GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) })
         setOnClickListener { haptic(it); action(it) }
     }
+
+    private fun chromeGlassTint(): Int =
+        (color(M.attr.colorSurfaceContainerHigh) and 0xffffff) or 0x96000000.toInt()
 
     private fun couiSwitchRow(label: String, key: String, subtitle: String?, expanded: Boolean,
         onExpand: ((Boolean) -> Unit)?): LinearLayout {
@@ -552,24 +555,12 @@ class MainActivity : AppCompatActivity() {
         return line
     }
 
-    private fun iconButton(icon: Int, label: String, filled: Boolean = false, action: (View) -> Unit): View {
-        return AppCompatImageButton(this).apply {
+    private fun iconButton(icon: Int, label: String, action: (View) -> Unit): View =
+        CouiIconButton(this, secondaryText, color(M.attr.colorSurfaceContainerHigh)).apply {
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setImageResource(icon); contentDescription = label
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            imageTintList = ColorStateList.valueOf(color(if (filled) M.attr.colorOnPrimaryContainer else M.attr.colorOnSurfaceVariant))
-            val shape = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color(if (filled) M.attr.colorPrimaryContainer else M.attr.colorSurfaceContainerHigh)) }
-            background = RippleDrawable(ColorStateList.valueOf(((primary and 0x00ffffff) or 0x20000000)), shape, null)
-            setOnTouchListener { view, event ->
-                when(event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> view.animate().scaleX(1.10f).scaleY(1.10f).setDuration(143).setInterpolator(CherryMotion).start()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate().scaleX(1f).scaleY(1f).setInterpolator(CherryMotion).setDuration(242).start()
-                }
-                false
-            }
             setOnClickListener { haptic(it); action(it) }
         }
-    }
 
     private fun showPage(animate:Boolean=true,backwards:Boolean=false) {
         currentScroll?.let {scrollOffsets[visibleScreen]=it.scrollY}
@@ -662,7 +653,7 @@ class MainActivity : AppCompatActivity() {
             }
             val controls = row().apply {
                 setPaddingRelative(dp(12), 0, dp(12), 0)
-                if (navigation.canGoBack) addView(
+                if (!rootTab() && navigation.canGoBack) addView(
                     couiChromeButton(R.drawable.ic_arrow_back, R.string.ui_back) { goBack() },
                     LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(6) })
                 addView(compactTitle, LinearLayout.LayoutParams(0, -2, 1f))
@@ -740,6 +731,7 @@ class MainActivity : AppCompatActivity() {
             SettingsScreen.WALLPAPERS -> buildWallpaperSettings(body)
             SettingsScreen.BEHAVIOR -> buildBehaviorSettings(body)
             SettingsScreen.DEVELOPER -> buildDeveloperSettings(body)
+            SettingsScreen.COUI_GALLERY -> CouiGallery(this, ::couiPopup).addTo(body)
             SettingsScreen.ANIMATIONS -> buildAnimationSettings(body)
             SettingsScreen.ICON_STUDIO -> buildIconStudio(body)
             SettingsScreen.WORKSPACE -> buildWorkspaceCategories(body)
@@ -768,20 +760,20 @@ class MainActivity : AppCompatActivity() {
     private fun updateNavigationPill(){
         val tabs=listOf(SettingsScreen.HOME,SettingsScreen.MODULE,SettingsScreen.APP)
         if(bottomPill==null){
-            val pill=FloatingNavigationPill(this,
+            val pill=CouiFloatingNavigationBar(this,
                 listOf(R.string.ui_nav_home,R.string.ui_nav_module,R.string.ui_settings).map(::getString),
                 listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_module,R.drawable.ic_settings),
-                useCoui
+                if (useCoui) { { currentScroll } } else null
             ){index -> navigate(tabs[index])}
-            val width=minOf(resources.displayMetrics.widthPixels-dp(32),dp(if(useCoui) 312 else 384))
-            page.addView(pill,FrameLayout.LayoutParams(width,dp(if(useCoui) 56 else 68),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            val width=minOf(resources.displayMetrics.widthPixels-dp(32),dp(CouiFloatingNavigationBar.THREE_ITEM_WIDTH_DP))
+            page.addView(pill,FrameLayout.LayoutParams(width,dp(CouiFloatingNavigationBar.HEIGHT_DP),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin=dp(12) + bottomInset()
             })
             bottomPill=pill
         }
         bottomPill?.apply {
             val show = !useCoui || rootTab()
-            select(navigation.current.tab, animate = show && visibility == View.VISIBLE)
+            select(navigation.current.tab)
             visibility = if (show) View.VISIBLE else View.GONE
         }
         moduleRestart?.let {page.removeView(it)}
@@ -806,19 +798,15 @@ class MainActivity : AppCompatActivity() {
     }
     private fun buildModuleCategories(body:LinearLayout){
         if (useCoui) {
-            val surface=color(M.attr.colorSurfaceContainer)
-            val placeholder = ModuleTilePreview.Photo()
-            val icons = ModuleTilePreview(this, listOf(placeholder), modulePreviewImages,surface).apply {
+            val icons = ModuleTilePreview(this, 1, modulePreviewImages).apply {
                 bindPreview(0, "icons", appearanceSample("tile_icons"))
             }
             val desktopScopes = listOf("dock", "widget_photo", "widget_clock", "widget_weather", "folders")
-            val desktop = ModuleTilePreview(this, desktopScopes.map { placeholder }, modulePreviewImages,surface).apply {
+            val desktop = ModuleTilePreview(this, desktopScopes.size, modulePreviewImages).apply {
                 desktopScopes.forEachIndexed { index, scope -> bindPreview(index, scope, appearanceSample(scope)) }
             }
-            val wallpapers = ModuleTilePreview(this, emptyList(), modulePreviewImages,surface)
+            val wallpapers = ModuleTilePreview(this, 0, modulePreviewImages)
             loadWallpaperTile(wallpapers)
-            val other = ModuleTilePreview(this,emptyList(),modulePreviewImages,surface)
-            loadOtherTile(other)
             val tiles = listOf(
                 moduleTile(R.string.ui_group_icons, R.string.ui_tile_icons_detail,
                     SettingsScreen.ICON_STUDIO, icons),
@@ -827,19 +815,9 @@ class MainActivity : AppCompatActivity() {
                 moduleTile(R.string.ui_group_personalization, R.string.ui_tile_appearance_detail,
                     SettingsScreen.PERSONALIZATION, wallpapers),
                 moduleTile(R.string.ui_group_misc, R.string.ui_tile_other_detail,
-                    SettingsScreen.BEHAVIOR,other)
+                    SettingsScreen.BEHAVIOR, blurTileSummary())
             )
-            val config = resources.configuration
-            val columns = if (config.screenWidthDp >= 340 && config.fontScale < 1.35f) 2 else 1
-            for (tilesInRow in tiles.chunked(columns)) {
-                val group = LinearLayout(this)
-                tilesInRow.forEachIndexed { index, tile ->
-                    group.addView(tile, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                        if (index < tilesInRow.lastIndex) marginEnd = dp(12)
-                    })
-                }
-                add(body, group, bottom = 12)
-            }
+            tiles.forEach { add(body, it, bottom = 12) }
             return
         }
         val features=column()
@@ -852,52 +830,65 @@ class MainActivity : AppCompatActivity() {
         add(body,card(settings))
     }
 
-    private fun moduleTile(title: Int, detail: Int, screen: SettingsScreen, preview: ModuleTilePreview): View {
+    private fun moduleTile(title: Int, detail: Int, screen: SettingsScreen, preview: View): View {
         val label = getString(title)
-        val radius=dp(22).toFloat()
-        val content=object : FrameLayout(this) {
-            private val contour=android.graphics.Path()
-            override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
-                super.onSizeChanged(w,h,oldw,oldh)
-                com.cosmod.launcherglass.util.ContinuousCorners.path(contour,
-                    android.graphics.RectF(0f,0f,w.toFloat(),h.toFloat()),radius)
-            }
-            override fun draw(canvas:android.graphics.Canvas) {
-                val save=canvas.save()
-                try {canvas.clipPath(contour);super.draw(canvas)}finally {canvas.restoreToCount(save)}
-            }
-        }.apply {minimumHeight=dp(156)}
-        val labels = column().apply { setPaddingRelative(dp(16), dp(16), dp(14), dp(14)) }
-        val heading = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        heading.addView(text(label, 18f, bold = true).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(AppCompatImageView(this).apply {
+        val summary = getString(detail)
+        val inset = dp(12)
+        val content = row().apply {
+            minimumHeight = dp(108)
+            setPaddingRelative(dp(16), inset, inset, inset)
+        }
+        val labels = column().apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            add(this, text(label, 18f, bold = true))
+            add(this, text(summary, 13f, muted = true), top = 4)
+        }
+        content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        val compact = resources.configuration.screenWidthDp < 340 || resources.configuration.fontScale >= 1.35f
+        content.addView(preview, LinearLayout.LayoutParams(dp(if (compact) 78 else 116), dp(if (compact) 68 else 84)).apply {
+            marginStart = dp(8)
+            marginEnd = dp(8)
+        })
+        content.addView(AppCompatImageView(this).apply {
             setImageResource(R.drawable.ic_expand_more)
             rotation = if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) 90f else -90f
             imageTintList = ColorStateList.valueOf(secondaryText)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(16), dp(16)))
-        add(labels, heading)
-        add(labels, text(getString(detail), 12f, muted = true).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, top = 4)
-        content.addView(preview,FrameLayout.LayoutParams(-1,-1))
-        content.addView(labels,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
-        rowRipple(content)
-        content.foreground=content.background
-        content.setBackgroundColor(color(M.attr.colorSurfaceContainer))
-        content.isClickable = true
-        content.isFocusable = true
-        content.contentDescription = "$label. ${getString(detail)}"
-        content.accessibilityDelegate = object : View.AccessibilityDelegate() {
+        val tile = card(content)
+        ContinuousOutline.apply(preview) { CouiGeometry.insetRadius(tile.radius, inset.toFloat()) }
+        tile.doOnLayout { preview.invalidateOutline() }
+        rowRipple(tile, foreground = true)
+        tile.isFocusable = true
+        val state = preview.contentDescription?.takeIf { it.isNotEmpty() }
+        tile.contentDescription = listOfNotNull(label, summary, state).joinToString(". ")
+        preview.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        tile.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = "android.widget.Button"
             }
         }
-        content.setOnClickListener { haptic(it); navigate(screen) }
-        return content
+        tile.setOnClickListener { haptic(it); navigate(screen) }
+        return tile
+    }
+
+    private fun blurTileSummary(): View {
+        val live = number(SettingsProvider.KEY_BLUR_MODE) == SettingsProvider.BLUR_MODE_LIVE
+        val state = getString(when {
+            !blur() -> R.string.ui_coui_off
+            live -> R.string.ui_live_blur
+            else -> R.string.ui_static_blur
+        })
+        val rate = getString(R.string.ui_tile_fps, number(SettingsProvider.KEY_LIVE_FPS))
+        return column().apply {
+            gravity = Gravity.CENTER
+            contentDescription = if (live && blur()) "$state, $rate" else state
+            setBackgroundColor(color(M.attr.colorSurfaceContainerHigh))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            if (live && blur()) add(this, text(rate, 18f, bold = true).apply { gravity = Gravity.CENTER }, bottom = 3)
+            add(this, text(state, 12f, muted = true).apply { gravity = Gravity.CENTER })
+        }
     }
 
     private fun loadWallpaperTile(tile: ModuleTilePreview) {
@@ -906,19 +897,7 @@ class MainActivity : AppCompatActivity() {
         executor.execute {
             val bitmaps = runCatching { WallpaperCarousel.tileBitmaps(this, surface).map(images::bake) }.getOrDefault(emptyList())
             if (bitmaps.isNotEmpty()) runOnUiThread {
-                if (tile.isAttachedToWindow && !isDestroyed) tile.showMedia(bitmaps.map {
-                    ModuleTilePreview.Photo(bitmap=it,contain=true)
-                })
-            }
-        }
-    }
-
-    private fun loadOtherTile(tile: ModuleTilePreview) {
-        val images=modulePreviewImages
-        executor.execute {
-            val media=images.otherMedia()
-            runOnUiThread {
-                if(tile.isAttachedToWindow && !isDestroyed)tile.showMedia(media)
+                if (tile.isAttachedToWindow && !isDestroyed) tile.showMedia(bitmaps)
             }
         }
     }
@@ -1055,6 +1034,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun autoChoice(key:String, choices:List<Pair<Int,String>>):View {
+        if (key == AutoIconStyle.THEME) {
+            return FloatingNavigationPill(this, choices.map { it.second }, null, useCoui,
+                compactHeight = 28, refract = false) { index ->
+                save(key, choices[index].first)
+                showPage(false)
+            }.apply { select(choices.indexOfFirst { it.first == number(key) }) }
+        }
+        if (useCoui) {
+            return FloatingNavigationPill(this, choices.map { it.second }, null, true,
+                compactHeight = 40, refract = false, trackTint = color(M.attr.colorSurfaceContainerHigh),
+                selectionTint = color(M.attr.colorOutlineVariant)) { index ->
+                save(key, choices[index].first)
+                showPage(false)
+            }.apply { select(choices.indexOfFirst { it.first == number(key) }, false) }
+        }
         val strip=row().apply {
             setPadding(dp(3),dp(3),dp(3),dp(3))
             background=GradientDrawable().apply {cornerRadius=dp(999).toFloat();setColor(color(M.attr.colorSurfaceContainerHigh))}
@@ -1344,7 +1338,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildWallpaperSettings(body:LinearLayout){
         val loading=text(getString(R.string.ui_theme_loading),14f,true)
         add(body,loading,bottom=12)
-        val carousel=WallpaperCarousel(this,{theme ->
+        val carousel=WallpaperCarousel(this,useCoui,{theme ->
             executor.execute {
                 val copied=WallpaperProfiles.copyFrom(this,prefs,theme.profileKey)
                 if(copied)contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null)
@@ -1377,7 +1371,7 @@ class MainActivity : AppCompatActivity() {
         }
         val status=text(getString(R.string.ui_wallpaper_profiles_hint),14f,true)
         add(body,status,bottom=16)
-        add(body,com.google.android.material.button.MaterialButton(this).apply {
+        add(body,actionButton(primary = true).apply {
             text=getString(R.string.ui_wallpaper_choose);isAllCaps=false
             setOnClickListener {
                 haptic(it)
@@ -1404,7 +1398,15 @@ class MainActivity : AppCompatActivity() {
         val activation=toggle(getString(R.string.ui_module),SettingsProvider.KEY_ENABLED)
         moduleToggle=activation
         status.addView(actions(listOf(activation)))
-        add(body,card(status),bottom=groupGap)
+        if (useCoui) {
+            rowRipple(status)
+            status.setOnClickListener { activation.performClick() }
+            val launcher = column()
+            add(launcher, status)
+            divider(launcher)
+            add(launcher, couiValueRow(getString(R.string.ui_restart_launcher), icon = R.drawable.ic_restart, action = ::restart))
+            add(body, card(launcher, contentInset = CouiGeometry.GROUP_INSET_DP), bottom = groupGap)
+        } else add(body,card(status),bottom=groupGap)
         val warning=column().apply {setPadding(dp(20),dp(16),dp(20),dp(16))}
         add(warning,text(getString(R.string.ui_flux_only_title),16f,bold=true).apply {
             setTextColor(color(M.attr.colorOnTertiaryContainer))
@@ -1420,16 +1422,15 @@ class MainActivity : AppCompatActivity() {
             val inset = dp(if (useCoui) CouiGeometry.GROUP_INSET_DP else 16)
             setPadding(inset,dp(8),inset,dp(8))
         }
-        val restartShortcut = com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
-            text=getString(R.string.ui_restart_launcher);isAllCaps=false;minHeight=dp(48);setIconResource(R.drawable.ic_restart)
-            setOnClickListener {haptic(it);restart(it)}
+        val shortcutButtons = buildList {
+            if (!useCoui) add(actionButton().apply {
+                text=getString(R.string.ui_restart_launcher);isAllCaps=false;minHeight=dp(48);setIconResource(R.drawable.ic_restart)
+                setOnClickListener {haptic(it);restart(it)}
+            })
+            add(telegramButton())
+            add(supportButton())
         }
-        val shortcutButtons = listOf(restartShortcut, telegramButton(), supportButton())
         shortcutButtons.forEachIndexed { index, button ->
-            if (useCoui) {
-                button.insetTop = 0; button.insetBottom = 0
-                button.minimumHeight = dp(48)
-            }
             add(shortcuts, button, bottom = if (index < shortcutButtons.lastIndex) (if (useCoui) 8 else 4) else 0)
         }
         val shortcutCard = card(shortcuts)
@@ -1456,13 +1457,23 @@ class MainActivity : AppCompatActivity() {
             "@anime_killer2009" to "https://t.me/anime_killer2009",
             "Kostubet Topics" to "https://t.me/KostubetTopics",
             getString(R.string.ui_ios_animation_author) to "https://t.me/bazik1337")
-        val ticker=CreditsTicker(this,credits,primary) {view,url ->
-            haptic(view)
+        fun openCredit(url: String) {
             try {startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
             catch(_:Exception){Toast.makeText(this,R.string.ui_link_error,Toast.LENGTH_SHORT).show()}
         }
-        creditsTicker=ticker;ticker.setRunning(overviewResumed)
-        add(about,ticker)
+        if (useCoui) {
+            for ((name, url) in credits) add(about, text(name, 14f).apply {
+                minHeight = dp(CouiGeometry.CONTROL_HEIGHT_DP)
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                rowRipple(this)
+                setOnClickListener { haptic(it); openCredit(url) }
+            })
+        } else {
+            val ticker=CreditsTicker(this,credits,primary) {view,url -> haptic(view);openCredit(url)}
+            creditsTicker=ticker;ticker.setRunning(overviewResumed)
+            add(about,ticker)
+        }
         add(body,card(about),top=if (useCoui) 0 else 24)
     }
     private fun buildBlurSettings(body:LinearLayout){
@@ -1629,9 +1640,7 @@ class MainActivity : AppCompatActivity() {
         gate(animation, ::blur)
         add(body, animation, bottom = 16)
 
-        add(body, text(getString(R.string.ui_update_rate), 13f, muted = true).apply {
-            setPaddingRelative(dp(16), 0, dp(16), 0)
-        }, bottom = 8)
+        groupHeading(body, R.string.ui_update_rate)
         val rates = column()
         add(rates, slider(getString(R.string.ui_swipe_blur_fps), SettingsProvider.KEY_SWIPE_FPS, 1, 120, " FPS",
             getString(R.string.ui_swipe_blur_fps_hint)))
@@ -1663,6 +1672,7 @@ class MainActivity : AppCompatActivity() {
             .also { gate(it){master() && bool(enabled) && bool(SettingsProvider.KEY_APP_GENIE)} })
         divider(effects)
         add(effects,switchRow(getString(R.string.ui_app_droplet),SettingsProvider.KEY_APP_DROPLET))
+        if (useCoui) divider(effects)
         add(effects,switchRow(getString(R.string.ui_app_gesture_bounce),SettingsProvider.KEY_APP_GESTURE_BOUNCE))
         val effectCard=card(effects)
         gate(effectCard){master() && bool(enabled)}
@@ -1674,6 +1684,7 @@ class MainActivity : AppCompatActivity() {
             Triple(R.string.ui_app_close_speed,SettingsProvider.KEY_APP_CLOSE_SPEED,"%"),
             Triple(R.string.ui_app_animation_slowdown,SettingsProvider.KEY_APP_ANIMATION_SLOWDOWN,"%")
         )){
+            if (useCoui && timing.childCount > 0) divider(timing)
             val range=SettingsProvider.APP_ANIMATION_RANGES.getValue(key)
             add(timing,slider(getString(label),key,range.first,range.last,unit))
         }
@@ -1682,7 +1693,7 @@ class MainActivity : AppCompatActivity() {
         val timingCard=card(timing)
         gate(timingCard){master() && bool(enabled)}
         add(body,timingCard,bottom=12)
-        add(body,com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
+        add(body,actionButton().apply {
             text=getString(R.string.ui_reset_defaults)
             isAllCaps=false
             setOnClickListener {haptic(it);confirmReset(enabled)}
@@ -1699,19 +1710,18 @@ class MainActivity : AppCompatActivity() {
         val preview=DesktopPositionPreview(this)
         content.addView(preview,LinearLayout.LayoutParams(-1,dp(260)))
         val choices=column()
-        val buttons=linkedMapOf<String,com.google.android.material.button.MaterialButton>()
+        val buttons=linkedMapOf<String,MaterialButton>()
         val controls=column().apply {visibility=View.GONE}
         val label=text("",16f,bold=true).apply {accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         add(controls,label,top=12,bottom=4)
         val value=text("",14f,true)
         add(controls,value)
-        val slider=(if (useCoui) CouiSlider(this, primary, color(M.attr.colorSurfaceContainerHigh))
-            else Slider(this)).apply {valueFrom=-120f;valueTo=120f;stepSize=1f}
+        val slider=CouiSlider(this, primary, color(M.attr.colorSurfaceContainerHigh)).apply {
+            valueFrom=-120f;valueTo=120f;stepSize=1f;startFromMiddle=true
+        }
         add(controls,slider)
         add(controls,text(getString(R.string.ui_desktop_position_hint),12f,true),bottom=8)
         var selected:String?=null
-        var changing=false
-        var tracking=false
         fun formatted(n:Int)="${if(n>0)"+" else ""}$n dp"
         fun updatePreview(){
             preview.positions=names.keys.associateWith {number(it)}
@@ -1728,34 +1738,30 @@ class MainActivity : AppCompatActivity() {
         add(controls,cellControls)
         refreshers.add {updatePreview()}
         fun select(key:String,animate:Boolean=true){
+            slider.commitValue()
             selected=key;preview.selected=key
             cellControls.visibility=if(key==DesktopSizing.GRID_Y)View.VISIBLE else View.GONE
-            changing=true;slider.value=number(key).coerceIn(-120,120).toFloat();changing=false
+            slider.value=number(key).coerceIn(-120,120).toFloat()
             label.text=names[key];value.text=formatted(number(key));slider.contentDescription=names[key]
             buttons.forEach {(id,button)->button.isChecked=id==key}
             if(animate)reveal(controls,true)else controls.visibility=View.VISIBLE
         }
         preview.onSelect={key -> haptic(preview);select(key)}
         for((key,name) in names){
-            val button=com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
+            val button=actionButton().apply {
                 text=name;isAllCaps=false;minHeight=dp(48);isCheckable=true
                 setOnClickListener {haptic(it);select(key)}
             }
-            buttons[key]=button;add(choices,button,bottom=4)
+            buttons[key]=button;add(choices,button,bottom=if (useCoui) 8 else 4)
         }
-        slider.setLabelFormatter {formatted(it.roundToInt())}
-        slider.addOnChangeListener {_,position,user ->
+        slider.onValueChanged = { position ->
             val key=selected
-            if(user && !changing && key!=null){
+            if(key!=null){
                 val n=position.roundToInt();prefs.edit().putInt(key,n).apply();value.text=formatted(n);updatePreview()
-                if(!tracking)save(key,n)
             }
         }
-        slider.addOnSliderTouchListener(object:Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(slider:Slider){tracking=true;haptic(slider,true)}
-            override fun onStopTrackingTouch(slider:Slider){tracking=false;selected?.let {save(it,slider.value.roundToInt())}}
-        })
-        add(controls,com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
+        slider.onFinish = { position -> selected?.let { save(it, position.roundToInt()) } }
+        add(controls,actionButton().apply {
             text=getString(R.string.ui_reset_defaults);isAllCaps=false;minHeight=dp(48)
             setOnClickListener {
                 val key=selected ?: return@setOnClickListener
@@ -1789,12 +1795,12 @@ class MainActivity : AppCompatActivity() {
             add(sizing,slider(getString(label),key,range.first,range.last,"%",getString(hint)))
         }
         add(sizing,text(getString(R.string.ui_desktop_sizing_restart),13f,true),top=8,bottom=12)
-        add(sizing,com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
+        add(sizing,actionButton().apply {
             text=getString(R.string.ui_reset_defaults);isAllCaps=false;minHeight=dp(48)
             setOnClickListener {haptic(it);resetToDefaults(sizes.map {size -> size.second})}
         },bottom=12)
         add(content,sizing)
-        add(content,com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
+        add(content,actionButton().apply {
             text=getString(R.string.ui_desktop_open);isAllCaps=false;minHeight=dp(48)
             setOnClickListener {
                 haptic(it)
@@ -1809,14 +1815,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun settingsTransferSection(body: LinearLayout) {
+        if (useCoui) groupHeading(body, R.string.ui_presets, top = 16)
         val content = column().apply { setPadding(dp(20), dp(20), dp(20), dp(12)) }
-        add(content, text(getString(R.string.ui_presets), 19f, bold = true))
+        if (!useCoui) add(content, text(getString(R.string.ui_presets), 19f, bold = true))
         add(content, text(getString(R.string.ui_presets_hint), 14f, true), top = 8, bottom = 12)
         for ((label, action) in listOf<Pair<Int, () -> Unit>>(
             R.string.ui_export_settings to { shareSettings() },
             R.string.ui_import_settings to ::choosePreset
         )) {
-            add(content, com.google.android.material.button.MaterialButton(this, null, M.attr.materialButtonOutlinedStyle).apply {
+            add(content, actionButton().apply {
                 text = getString(label); isAllCaps = false; minHeight = dp(48)
                 setOnClickListener {
                     haptic(it)
@@ -1826,7 +1833,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }, bottom = 8)
         }
-        add(body, card(content), top = 24)
+        add(body, card(content), top = if (useCoui) 0 else 24)
     }
 
     private fun shareSettings(){
@@ -2082,7 +2089,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(if(useCoui)16 else 20), 0, dp(if(useCoui)16 else 20), dp(16))
             visibility = if (number(colorKey) == 1) View.VISIBLE else View.GONE
         }
-        val themeButtons=mutableListOf<com.google.android.material.button.MaterialButton>()
+        var themePill: FloatingNavigationPill? = null
         var shown = number(colorKey) == 1
         fun updateMode() {
             val detailed = number(colorKey) == 1
@@ -2111,23 +2118,18 @@ class MainActivity : AppCompatActivity() {
                 header.stateDescription=getString(if(colorExpanded)R.string.ui_collapse else R.string.ui_expand)
                 reveal(options,colorExpanded)
             }
-            val theme=row().apply {
-                setPadding(dp(2),dp(2),dp(2),dp(2))
-                background=GradientDrawable().apply {cornerRadius=dp(999).toFloat();setColor(color(M.attr.colorSurfaceContainerHigh))}
+            val theme = FloatingNavigationPill(this,
+                listOf(getString(R.string.ui_icons_light), getString(R.string.ui_icons_dark)),
+                null, true, compactHeight = 40, refract = false,
+                trackTint = color(M.attr.colorSurfaceContainerHigh),
+                selectionTint = color(M.attr.colorOutlineVariant)
+            ) { index ->
+                save(SettingsProvider.KEY_ICON_COLOR_THEME, index + 1)
+                refreshControls()
             }
-            for((choice,label) in listOf(1 to R.string.ui_icons_light,2 to R.string.ui_icons_dark)){
-                val button=com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
-                    text=getString(label);textSize=12f;isAllCaps=false
-                    minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
-                    insetTop=0;insetBottom=0;strokeWidth=0;cornerRadius=dp(999)
-                    setPadding(0,0,0,0);isCheckable=true
-                    contentDescription=getString(if(choice==1)R.string.ui_icons_light_accessibility else R.string.ui_icons_dark_accessibility)
-                    setOnClickListener {haptic(it);save(SettingsProvider.KEY_ICON_COLOR_THEME,choice);refreshControls()}
-                }
-                themeButtons.add(button)
-                theme.addView(button,LinearLayout.LayoutParams(dp(52),dp(36)))
-            }
-            header.addView(theme,header.childCount-1,LinearLayout.LayoutParams(-2,-2).apply {marginEnd=dp(12)})
+            theme.select(if (darkIcons()) 1 else 0, false)
+            themePill = theme
+            header.addView(theme, header.childCount - 1, LinearLayout.LayoutParams(dp(120), -2).apply { marginEnd = dp(8) })
             updateHeader()
             add(group,header)
             add(group,options)
@@ -2196,12 +2198,7 @@ class MainActivity : AppCompatActivity() {
             val clear=number(SettingsProvider.KEY_ICON_APPEARANCE)==0
             if(useCoui) {
                 tint?.isChecked=!clear
-                themeButtons.forEachIndexed {index,button ->
-                    val checked=if(index==0)!darkIcons()else darkIcons()
-                    button.isChecked=checked
-                    button.backgroundTintList=ColorStateList.valueOf(if(checked)primary else Color.TRANSPARENT)
-                    button.setTextColor(if(checked)color(M.attr.colorOnPrimary)else secondaryText)
-                }
+                themePill?.select(if (darkIcons()) 1 else 0)
                 bandGroups.forEachIndexed {index,view ->view.visibility=if(clear && index<2)View.GONE else View.VISIBLE}
             }
             val accent=Color.HSVToColor(floatArrayOf(values[0].toFloat(),if(clear)0f else values[1]/100f,values[2]/100f))
@@ -2281,6 +2278,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmReset(key:String) {
+        if (useCoui) {
+            CouiPanel(this).confirm(R.string.ui_reset_defaults, R.string.ui_reset_confirm, R.string.ui_reset) {
+                resetToDefaults(resetKeys(key))
+            }
+            return
+        }
         MaterialAlertDialogBuilder(this).setTitle(getString(R.string.ui_reset_defaults))
             .setMessage(getString(R.string.ui_reset_confirm))
             .setNegativeButton(getString(R.string.ui_cancel),null)
@@ -2438,17 +2441,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun expandButton(expanded: Boolean, label: String, action: (Boolean) -> Unit): View {
         var open = expanded
+        if (useCoui) return CouiIconButton(this, secondaryText, Color.TRANSPARENT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) }
+            setImageResource(R.drawable.ic_expand_more)
+            glyph.rotation = if (open) -180f else 0f
+            fun updateLabel() {
+                contentDescription = "$label, ${getString(if (open) R.string.ui_collapse else R.string.ui_expand)}"
+            }
+            updateLabel()
+            setOnClickListener {
+                haptic(it)
+                open = !open
+                glyph.animate().rotation(if (open) -180f else 0f).setDuration(180)
+                    .setInterpolator(CherryMotion).start()
+                updateLabel()
+                action(open)
+            }
+        }
         val arrow = AppCompatImageView(this).apply {
             setImageResource(R.drawable.ic_expand_more)
-            imageTintList=ColorStateList.valueOf(if(useCoui)secondaryText else color(M.attr.colorOnSecondaryContainer))
+            imageTintList=ColorStateList.valueOf(color(M.attr.colorOnSecondaryContainer))
             rotation=if(open)-180f else 0f
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         return FrameLayout(this).apply {
-            layoutParams=LinearLayout.LayoutParams(dp(if(useCoui)48 else 40),dp(48)).apply { leftMargin=dp(4) }
-            background=if(useCoui) RippleDrawable(ColorStateList.valueOf(((primary and 0x00ffffff) or 0x20000000)),null,
-                GradientDrawable().apply { shape=GradientDrawable.OVAL; setColor(Color.WHITE) })
-            else RippleDrawable(ColorStateList.valueOf(((primary and 0x00ffffff) or 0x20000000)),GradientDrawable().apply {
+            layoutParams=LinearLayout.LayoutParams(dp(40),dp(48)).apply { leftMargin=dp(4) }
+            background=RippleDrawable(ColorStateList.valueOf(((primary and 0x00ffffff) or 0x20000000)),GradientDrawable().apply {
                 setColor(color(M.attr.colorSecondaryContainer))
                 cornerRadius=dp(12).toFloat()
             },null)
@@ -2489,40 +2507,23 @@ class MainActivity : AppCompatActivity() {
         })
         add(group, labels)
         if(hint != null) add(group, text(hint,12f,true),6)
-        val control = (if (useCoui) CouiSlider(this, primary, color(M.attr.colorSurfaceContainerHigh))
-            else Slider(this)).apply {
+        val control = CouiSlider(this, primary, color(M.attr.colorSurfaceContainerHigh)).apply {
             valueFrom = min.toFloat(); valueTo = max.toFloat(); stepSize = 1f
             this.value = number(key).coerceIn(min,max).toFloat()
             contentDescription = label
-            setLabelFormatter { formatted(it.roundToInt()) }
         }
-        var lastTick = 0L
-        var tracking = false
         refreshers.add {
-            if(!tracking) {
+            if(!control.isEditing) {
                 control.value=number(key).coerceIn(min,max).toFloat()
                 value.text=formatted(number(key))
             }
         }
-        control.addOnChangeListener { view, changed, user ->
+        control.onValueChanged = { changed ->
             val n = changed.roundToInt(); value.text = formatted(n)
-            if(user) {
-                val now = SystemClock.uptimeMillis()
-                if (now-lastTick >= 35L || n == min || n == max) { haptic(view,true); lastTick=now }
-                // Keep UI movement local. Notify the launcher once when released,
-                // avoiding expensive model/blur resets for every finger pixel.
-                prefs.edit().putInt(key,n).apply();onPreview?.invoke(n)
-                if (!tracking) { contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null); updateGates() }
-            }
+            // Keep previews live and notify the launcher only after the slider settles.
+            prefs.edit().putInt(key,n).apply();onPreview?.invoke(n)
         }
-        control.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(slider: Slider) { tracking = true; haptic(slider,true) }
-            override fun onStopTrackingTouch(slider: Slider) { tracking = false; save(key,slider.value.roundToInt()) }
-        })
-        control.setOnKeyListener { _, _, event ->
-            if(event.action == KeyEvent.ACTION_UP) { contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null) }
-            false
-        }
+        control.onFinish = { save(key, it.roundToInt()) }
         add(group, control, 6)
         return group
     }
@@ -2590,7 +2591,7 @@ class MainActivity : AppCompatActivity() {
         add(parent,text(getString(R.string.ui_artwork_icons_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
     }
 
-    private fun telegramButton()=com.google.android.material.button.MaterialButton(this).apply {
+    private fun telegramButton()=actionButton(primary = true).apply {
         text="CherryPick TG";isAllCaps=false;setSingleLine(true)
         minHeight=dp(48);insetTop=0;insetBottom=0;cornerRadius=dp(16)
         setIconResource(R.drawable.ic_telegram);iconSize=dp(24)
@@ -2603,7 +2604,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun supportButton() = com.google.android.material.button.MaterialButton(this).apply {
+    private fun supportButton() = actionButton(primary = true).apply {
         text=getString(R.string.ui_support_project);isAllCaps=false;setSingleLine(true)
         androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this,12,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
         gravity=Gravity.CENTER;textAlignment=View.TEXT_ALIGNMENT_CENTER
@@ -2659,7 +2660,8 @@ class MainActivity : AppCompatActivity() {
         if (useCoui) {
             val common = column()
             val language = text(if (UiLanguage.tag(this) == "ru") "Русский" else "English", 14f, muted = true)
-            add(common, couiValueRow(getString(R.string.ui_language), language, icon = R.drawable.ic_language, action = ::showLanguageDialog))
+            add(common, couiValueRow(getString(R.string.ui_language), language, dropdown = true,
+                icon = R.drawable.ic_language, action = ::showLanguageDialog))
             divider(common)
             val reportLabel = text(getString(R.string.ui_logs), 16f)
             add(common, couiValueRow(reportLabel) { shareReport(it, reportLabel) })
@@ -2690,10 +2692,17 @@ class MainActivity : AppCompatActivity() {
             }
         val groupInset = if (useCoui) CouiGeometry.GROUP_INSET_DP else 0
         add(body, card(interfaceOption, contentInset = groupInset), bottom = 12)
-        if (useCoui) add(body, card(
-            couiValueRow(getString(R.string.ui_developer_mode)) { navigate(SettingsScreen.DEVELOPER) },
-            contentInset = groupInset), bottom = 12)
-        else category(body,R.string.ui_developer_mode,R.string.ui_nav_developer_hint,SettingsScreen.DEVELOPER)
+        val galleryEntry = couiValueRow(getString(R.string.ui_coui_gallery)) { navigate(SettingsScreen.COUI_GALLERY) }
+        if (useCoui) {
+            val tools = column()
+            add(tools, couiValueRow(getString(R.string.ui_developer_mode)) { navigate(SettingsScreen.DEVELOPER) })
+            divider(tools)
+            add(tools, galleryEntry)
+            add(body, card(tools, contentInset = groupInset), bottom = 12)
+        } else {
+            category(body,R.string.ui_developer_mode,R.string.ui_nav_developer_hint,SettingsScreen.DEVELOPER)
+            add(body, card(galleryEntry), bottom = 12)
+        }
         val bootRestart=column()
         add(bootRestart,switchRow(getString(R.string.ui_boot_restart),SettingsProvider.KEY_BOOT_RESTART))
         val textInset = dp(if (useCoui) 16 else 20)
@@ -2707,7 +2716,9 @@ class MainActivity : AppCompatActivity() {
             add(this,switchRow(getString(R.string.ui_hide_home_gesture_bar),SettingsProvider.KEY_HIDE_HOME_GESTURE_BAR))
             add(this,text(getString(R.string.ui_hide_home_gesture_bar_hint),12f,true).apply {setPadding(textInset,0,textInset,dp(if (useCoui) 8 else 16))})
         },contentInset=groupInset),bottom=12)
-        val resetLabel=text(getString(R.string.ui_reset_all_settings),16f).apply {setTextColor(color(M.attr.colorError))}
+        val resetLabel=text(getString(R.string.ui_reset_all_settings),16f).apply {
+            setTextColor(if (useCoui) ContextCompat.getColor(context, R.color.coui_destructive) else color(M.attr.colorError))
+        }
         val resetEntry=if(useCoui)couiValueRow(resetLabel) {confirmResetAll(it)}
             else row().apply {
                 minimumHeight=dp(56);setPadding(dp(20),dp(12),dp(20),dp(12))
@@ -2716,26 +2727,32 @@ class MainActivity : AppCompatActivity() {
         add(body,card(resetEntry,contentInset=groupInset),top=8,bottom=12)
     }
     private fun confirmResetAll(source:View) {
+        fun resetAll() {
+            source.isEnabled=false
+            executor.execute {
+                val success=runCatching {
+                    SettingsReset.apply(prefs)
+                    WallpaperProfiles.clearSaved(this)
+                    contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null)
+                    SuUtil.restartLauncher()
+                }.isSuccess
+                runOnUiThread {
+                    source.isEnabled=true
+                    Toast.makeText(this,if(success)R.string.ui_reset_all_done else R.string.ui_reset_all_error,Toast.LENGTH_LONG).show()
+                    if(success)recreate()
+                }
+            }
+        }
+        if (useCoui) {
+            CouiPanel(this).confirm(R.string.ui_reset_all_settings, R.string.ui_reset_all_settings_message,
+                R.string.ui_reset, ::resetAll)
+            return
+        }
         val dialog=MaterialAlertDialogBuilder(this)
             .setTitle(R.string.ui_reset_all_settings)
             .setMessage(R.string.ui_reset_all_settings_message)
             .setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(R.string.ui_reset) {_,_ ->
-                source.isEnabled=false
-                executor.execute {
-                    val success=runCatching {
-                        SettingsReset.apply(prefs)
-                        WallpaperProfiles.clearSaved(this)
-                        contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null)
-                        SuUtil.restartLauncher()
-                    }.isSuccess
-                    runOnUiThread {
-                        source.isEnabled=true
-                        Toast.makeText(this,if(success)R.string.ui_reset_all_done else R.string.ui_reset_all_error,Toast.LENGTH_LONG).show()
-                        if(success)recreate()
-                    }
-                }
-            }.create()
+            .setPositiveButton(R.string.ui_reset) {_,_ -> resetAll()}.create()
         dialog.setOnShowListener {dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(color(M.attr.colorError))}
         dialog.show()
     }
@@ -2743,55 +2760,71 @@ class MainActivity : AppCompatActivity() {
         val developer=column()
         add(developer,switchRow(getString(R.string.ui_developer_mode),SettingsProvider.KEY_DEVELOPER_MODE))
         val developerOptions=column()
-        divider(developerOptions)
+        fun group(title: Int? = null, build: (LinearLayout) -> Unit) {
+            if (useCoui && title != null) groupHeading(developerOptions, title)
+            if (!useCoui) divider(developerOptions)
+            val controls = column()
+            build(controls)
+            add(developerOptions, if (useCoui) card(controls, contentInset = CouiGeometry.GROUP_INSET_DP)
+                else controls, bottom = if (useCoui) 12 else 0)
+        }
         val transparency=slider(getString(R.string.ui_blur_transparency_experiment),SettingsProvider.KEY_BLUR_TRANSPARENCY,
             0,100,"%",getString(R.string.ui_blur_transparency_experiment_hint),restore=true)
         gate(transparency){number(AutoIconStyle.ENGINE)!=1}
-        add(developerOptions,transparency)
         val haze=switchRow(getString(R.string.ui_ios_haze),SettingsProvider.KEY_HAZE_ENABLED,getString(R.string.ui_ios_haze_hint))
         gate(haze){android.os.Build.VERSION.SDK_INT>=33}
-        add(developerOptions,haze)
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_music_island_expansion),SettingsProvider.KEY_MUSIC_ISLAND_EXPANSION,
-            getString(R.string.ui_music_island_expansion_hint)))
-        add(developerOptions,switchRow(getString(R.string.ui_music_island_blur),SettingsProvider.KEY_MUSIC_ISLAND_BLUR))
-        add(developerOptions,switchRow(getString(R.string.ui_music_island_glow),SettingsProvider.KEY_MUSIC_ISLAND_GLOW))
-        add(developerOptions,slider(getString(R.string.ui_music_island_outer),SettingsProvider.KEY_MUSIC_ISLAND_OUTER,0,48,"dp"))
-        add(developerOptions,slider(getString(R.string.ui_music_island_content_x),SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_X,0,48,"dp"))
-        add(developerOptions,slider(getString(R.string.ui_music_island_content_y),SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_Y,0,48,"dp"))
-        add(developerOptions,slider(getString(R.string.ui_music_island_radius),SettingsProvider.KEY_MUSIC_ISLAND_RADIUS,0,48,"dp"))
-        divider(developerOptions)
-        add(developerOptions,slider(getString(R.string.ui_dock_blur_y),SettingsProvider.KEY_DOCK_BLUR_Y,-120,120,"dp"))
-        add(developerOptions,slider(getString(R.string.ui_dock_blur_height),SettingsProvider.KEY_DOCK_BLUR_HEIGHT,50,200,"%"))
-        divider(developerOptions)
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_module_logging),SettingsProvider.KEY_MODULE_LOGGING,
-            getString(R.string.ui_module_logging_hint)))
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_gpu_effects),SettingsProvider.KEY_GPU_EFFECTS))
-        add(developerOptions,text(getString(R.string.ui_gpu_effects_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_smooth_swipe_lead),SettingsProvider.KEY_SMOOTH_SWIPE_LEAD))
-        add(developerOptions,text(getString(R.string.ui_smooth_swipe_lead_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_disable_edge_optimization),SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION))
-        add(developerOptions,text(getString(R.string.ui_disable_edge_optimization_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_optimize_mini_icons),SettingsProvider.KEY_OPTIMIZE_MINI_ICONS))
-        add(developerOptions,text(getString(R.string.ui_optimize_mini_icons_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
-        divider(developerOptions)
-        add(developerOptions,switchRow(getString(R.string.ui_limit_closing_blur),SettingsProvider.KEY_LIMIT_CLOSING_BLUR))
-        add(developerOptions,text(getString(R.string.ui_limit_closing_blur_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
-        add(developerOptions,switchRow(getString(R.string.ui_scene_drag_backdrop),SettingsProvider.KEY_SCENE_DRAG_BACKDROP))
-        add(developerOptions,text(getString(R.string.ui_scene_drag_backdrop_hint),12f,true).apply {setPadding(dp(20),0,dp(20),dp(16))})
-        divider(developerOptions)
-        artworkIcons(developerOptions)
-        divider(developerOptions)
+        group(R.string.ui_background_blur) { controls ->
+            add(controls, transparency)
+            if (useCoui) divider(controls)
+            add(controls, haze)
+        }
+        group(R.string.ui_developer_music_island) { controls ->
+            add(controls, switchRow(getString(R.string.ui_music_island_expansion), SettingsProvider.KEY_MUSIC_ISLAND_EXPANSION,
+                getString(R.string.ui_music_island_expansion_hint)))
+            if (useCoui) divider(controls)
+            add(controls, switchRow(getString(R.string.ui_music_island_blur), SettingsProvider.KEY_MUSIC_ISLAND_BLUR))
+            if (useCoui) divider(controls)
+            add(controls, switchRow(getString(R.string.ui_music_island_glow), SettingsProvider.KEY_MUSIC_ISLAND_GLOW))
+            if (useCoui) divider(controls)
+            add(controls, slider(getString(R.string.ui_music_island_outer), SettingsProvider.KEY_MUSIC_ISLAND_OUTER, 0, 48, "dp"))
+            add(controls, slider(getString(R.string.ui_music_island_content_x), SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_X, 0, 48, "dp"))
+            add(controls, slider(getString(R.string.ui_music_island_content_y), SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_Y, 0, 48, "dp"))
+            add(controls, slider(getString(R.string.ui_music_island_radius), SettingsProvider.KEY_MUSIC_ISLAND_RADIUS, 0, 48, "dp"))
+        }
+        group(R.string.ui_dock) { controls ->
+            add(controls, slider(getString(R.string.ui_dock_blur_y), SettingsProvider.KEY_DOCK_BLUR_Y, -120, 120, "dp"))
+            if (useCoui) divider(controls)
+            add(controls, slider(getString(R.string.ui_dock_blur_height), SettingsProvider.KEY_DOCK_BLUR_HEIGHT, 50, 200, "%"))
+        }
+        group(R.string.ui_developer_diagnostics) { controls ->
+            add(controls, switchRow(getString(R.string.ui_module_logging), SettingsProvider.KEY_MODULE_LOGGING,
+                getString(R.string.ui_module_logging_hint)))
+        }
+        group(R.string.ui_developer_rendering) { controls ->
+            val options = listOf(
+                Triple(R.string.ui_gpu_effects, SettingsProvider.KEY_GPU_EFFECTS, R.string.ui_gpu_effects_hint),
+                Triple(R.string.ui_smooth_swipe_lead, SettingsProvider.KEY_SMOOTH_SWIPE_LEAD, R.string.ui_smooth_swipe_lead_hint),
+                Triple(R.string.ui_disable_edge_optimization, SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION, R.string.ui_disable_edge_optimization_hint),
+                Triple(R.string.ui_optimize_mini_icons, SettingsProvider.KEY_OPTIMIZE_MINI_ICONS, R.string.ui_optimize_mini_icons_hint),
+                Triple(R.string.ui_limit_closing_blur, SettingsProvider.KEY_LIMIT_CLOSING_BLUR, R.string.ui_limit_closing_blur_hint),
+                Triple(R.string.ui_scene_drag_backdrop, SettingsProvider.KEY_SCENE_DRAG_BACKDROP, R.string.ui_scene_drag_backdrop_hint)
+            )
+            options.forEachIndexed { index, (label, key, hint) ->
+                if (index > 0) divider(controls)
+                add(controls, switchRow(getString(label), key, getString(hint)))
+            }
+        }
+        group { artworkIcons(it) }
         developerOptions.visibility=if(bool(SettingsProvider.KEY_DEVELOPER_MODE))View.VISIBLE else View.GONE
         refreshers.add {developerOptions.visibility=if(bool(SettingsProvider.KEY_DEVELOPER_MODE))View.VISIBLE else View.GONE}
         gate(developerOptions){bool(SettingsProvider.KEY_DEVELOPER_MODE)}
-        add(developer,developerOptions)
-        add(body,card(developer),bottom=12)
+        if (useCoui) {
+            add(body, card(developer, contentInset = CouiGeometry.GROUP_INSET_DP), bottom = 12)
+            add(body, developerOptions)
+        } else {
+            add(developer, developerOptions)
+            add(body, card(developer), bottom = 12)
+        }
     }
     private fun updateFluxWarning() {
         fluxWarning?.visibility=if(::prefs.isInitialized && prefs.getInt(SettingsProvider.KEY_NATIVE_FLUX_SUPPORT,0)==2)View.VISIBLE else View.GONE
@@ -2835,25 +2868,13 @@ class MainActivity : AppCompatActivity() {
         }
         statusText?.contentDescription="${lsposedText?.text}. ${statusText?.text}. ${statusHint?.text.takeIf { missing || unverified || prompt } ?: ""}"
     }
-    private fun restartButton(): View {
-        val shape=GradientDrawable().apply {
-            setColor(color(M.attr.colorPrimaryContainer))
-            cornerRadius=dp(32).toFloat()
-        }
-        val arrow=AppCompatImageView(this).apply {
-            setImageResource(R.drawable.ic_restart)
-            imageTintList=ColorStateList.valueOf(color(M.attr.colorOnPrimaryContainer))
-            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        return FrameLayout(this).apply {
+    private fun restartButton(): View =
+        CouiIconButton(this, color(M.attr.colorOnPrimaryContainer), color(M.attr.colorPrimaryContainer)).apply {
             layoutParams=LinearLayout.LayoutParams(dp(64),dp(64))
             contentDescription=getString(R.string.ui_restart_launcher)
-            isFocusable=true
-            background=RippleDrawable(ColorStateList.valueOf(((primary and 0x00ffffff) or 0x20000000)),shape,null)
-            addView(arrow,FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))
+            setImageResource(R.drawable.ic_restart)
             setOnClickListener { haptic(it);restart(it) }
         }
-    }
     private fun restart(view: View) {
         if(restartBusy)return
         restartBusy=true;view.isEnabled=false

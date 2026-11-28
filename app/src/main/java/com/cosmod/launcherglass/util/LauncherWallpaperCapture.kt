@@ -162,6 +162,8 @@ object LauncherWallpaperCapture {
         fun complete() {
             if (!captureGate.homeFrameSubmitted(ticket, homeVisible())) return
             GlassLogger.i("WallpaperCapture", "Unlocked launcher frame ready")
+            com.cosmod.launcherglass.xposed.DesktopOffsets.onUnlocked(root)
+            com.cosmod.launcherglass.xposed.DesktopCells.onUnlocked(root)
             if (!LiveBlurEngine.isResumed) LiveBlurEngine.onActivityResumed()
             startMotionWatch()
             WallpaperHelper.onHomeWallpaperVisible(motionFactory != null)

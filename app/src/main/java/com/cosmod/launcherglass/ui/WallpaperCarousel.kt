@@ -1,7 +1,6 @@
 package com.cosmod.launcherglass.ui
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
@@ -22,7 +21,7 @@ import com.google.android.material.R as M
 import java.util.concurrent.Executors
 
 /** Native-theme previews; scrolling selects a card, never applies a wallpaper. */
-internal class WallpaperCarousel(context:Context,private val copy:(ThemeCatalog.Theme)->Unit,
+internal class WallpaperCarousel(context:Context, private val useCoui: Boolean, private val copy:(ThemeCatalog.Theme)->Unit,
     private val apply:(ThemeCatalog.Theme,View)->Unit):LinearLayout(context) {
     private val worker=Executors.newSingleThreadExecutor()
     private val cards=ArrayList<FrameLayout>()
@@ -37,11 +36,11 @@ internal class WallpaperCarousel(context:Context,private val copy:(ThemeCatalog.
     private val row=LinearLayout(context)
     private val caption=TextView(context)
     private val actions=FrameLayout(context)
-    private val applyButton=MaterialButton(context).apply {
-        text="✓";contentDescription=context.getString(R.string.ui_theme_apply);textSize=24f;cornerRadius=dp(28)
-        insetTop=0;insetBottom=0;minWidth=0;minimumWidth=0;setPadding(0,0,0,0)
-        backgroundTintList=ColorStateList.valueOf(androidx.core.content.ContextCompat.getColor(context,R.color.ui_control_accent))
-        setTextColor(Color.WHITE)
+    private fun actionButton() = if (useCoui) CouiActionButton(context) else MaterialButton(context)
+    private val applyButton=CouiIconButton(context, Color.WHITE,
+        androidx.core.content.ContextCompat.getColor(context,R.color.ui_control_accent)).apply {
+        setImageResource(R.drawable.ic_check)
+        contentDescription=context.getString(R.string.ui_theme_apply)
         setOnClickListener {themes.getOrNull(selected)?.let {theme ->apply(theme,this)}}
     }
     private val snap:Runnable=Runnable {if(cardWidth>0){val index=kotlin.math.round(scroll.scrollX.toFloat()/(cardWidth+gap)).toInt().coerceIn(0,(themes.size-1).coerceAtLeast(0));scroll.smoothScrollTo(index*(cardWidth+gap),0)}}
@@ -83,6 +82,7 @@ internal class WallpaperCarousel(context:Context,private val copy:(ThemeCatalog.
                 setOnClickListener {scroll.smoothScrollTo(index*(cardWidth+gap),0)}
             }
             val image=ImageView(context).apply {scaleType=ImageView.ScaleType.CENTER_CROP;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
+            if (useCoui) ContinuousOutline.apply(card) { dp(28).toFloat() }
             card.addView(image,FrameLayout.LayoutParams(-1,-1));images.add(image)
             val badge=TextView(context).apply {
                 text=if(theme.current)context.getString(R.string.ui_theme_current)else ""
@@ -91,22 +91,23 @@ internal class WallpaperCarousel(context:Context,private val copy:(ThemeCatalog.
             }
             card.addView(badge,FrameLayout.LayoutParams(-1,dp(40),Gravity.TOP))
             val menu=LinearLayout(context).apply {orientation=VERTICAL;gravity=Gravity.END;setPadding(dp(8),dp(8),dp(8),dp(8))}
-            val copyButton=MaterialButton(context).apply {
+            val copyButton=actionButton().apply {
                 text=context.getString(R.string.ui_theme_copy);isAllCaps=false;textSize=12f;visibility=GONE
                 setOnClickListener {copy(theme);visibility=GONE}
             }
             menu.addView(copyButton,LayoutParams(-2,-2))
-            val gear=MaterialButton(context).apply {
-                setIconResource(R.drawable.ic_settings);iconPadding=0;iconGravity=MaterialButton.ICON_GRAVITY_TEXT_START
-                contentDescription=context.getString(R.string.ui_theme_options);minWidth=0;minimumWidth=0;cornerRadius=dp(22)
-                setPadding(dp(10),0,dp(10),0);insetTop=0;insetBottom=0
+            val gear=CouiIconButton(context, MaterialColors.getColor(this, M.attr.colorOnSurface),
+                MaterialColors.getColor(this, M.attr.colorSurfaceContainerHigh)).apply {
+                setImageResource(R.drawable.ic_settings)
+                contentDescription=context.getString(R.string.ui_theme_options)
                 setOnClickListener {
                     val open=copyButton.visibility!=VISIBLE
                     copyButton.visibility=if(open)VISIBLE else GONE
                     if(open){copyButton.alpha=0f;copyButton.translationY=dp(8).toFloat();copyButton.animate().alpha(1f).translationY(0f).setDuration(180).start()}
                 }
             }
-            menu.addView(gear,LayoutParams(dp(44),dp(44)))
+            val control = dp(CouiGeometry.CONTROL_HEIGHT_DP)
+            menu.addView(gear,LayoutParams(control,control))
             card.addView(menu,FrameLayout.LayoutParams(-2,-2,Gravity.END or Gravity.BOTTOM));settings.add(menu)
             row.addView(card,LayoutParams(cardWidth,-1).apply {marginEnd=if(index==items.lastIndex)0 else gap});cards.add(card)
         }
