@@ -7,9 +7,11 @@ import android.graphics.PorterDuffColorFilter
 /** Immutable snapshot shared by all icon render paths. Constructed on preference changes only. */
 data class IconPalette(val custom: Boolean, val background: Int, val foreground: Int, val clear: Boolean = false,
     val tintHue: Int = 0, val tintSaturation: Int = 0, val whiteGlyph: Boolean = false, val systemThemed: Boolean = false,
-    val autoLook: Int = -1, val autoDark: Boolean = false) {
+    val autoLook: Int = -1, val autoDark: Boolean = false, val logoOverride: Int? = null) {
     val usesThemeColors get() = custom || systemThemed
-    val filter = PorterDuffColorFilter(foreground, PorterDuff.Mode.SRC_IN)
+    val colorsLogo get() = usesThemeColors || whiteGlyph || logoOverride != null
+    val logoColor get() = logoOverride ?: foreground
+    val filter = PorterDuffColorFilter(logoColor, PorterDuff.Mode.SRC_IN)
     companion object {
         fun isSystemDark(context: android.content.Context): Boolean =
             context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==

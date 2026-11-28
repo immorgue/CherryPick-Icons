@@ -30,13 +30,13 @@ object IconBitmapProcessor {
         val icon = cached.icon ?: return null
         val palette = PrefsHelper.iconPalette
         if (icon.origin == IconOrigin.ARTWORK) return artwork(cached, icon, palette)
-        if (!palette.usesThemeColors && !palette.whiteGlyph) return icon
+        if (!palette.colorsLogo) return icon
         if (cached.palette == palette) return cached.colored
         val glyph = Bitmap.createBitmap(icon.glyphBitmap.width, icon.glyphBitmap.height, Bitmap.Config.ARGB_8888)
         if (palette.autoLook > AutoIconStyle.DEFAULT) {
             val pixels=IntArray(glyph.width*glyph.height)
             icon.glyphBitmap.getPixels(pixels,0,glyph.width,0,0,glyph.width,glyph.height)
-            val toned=AutoGlyphTone.apply(pixels,glyph.width,glyph.height,palette.foreground,palette.autoDark)
+            val toned=AutoGlyphTone.apply(pixels,glyph.width,glyph.height,palette.logoColor,palette.autoDark)
             glyph.setPixels(toned,0,glyph.width,0,0,glyph.width,glyph.height)
         } else {
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { colorFilter = palette.filter }
@@ -58,11 +58,11 @@ object IconBitmapProcessor {
                 val pixels=IntArray(glyph.width*glyph.height)
                 source.picture.getPixels(pixels,0,glyph.width,0,0,glyph.width,glyph.height)
                 val toned=AutoGlyphTone.apply(pixels,glyph.width,glyph.height,
-                    palette.foreground,palette.autoDark,palette.background,translucent=true)
+                    palette.logoColor,palette.autoDark,palette.background,translucent=true)
                 glyph.setPixels(toned,0,glyph.width,0,0,glyph.width,glyph.height)
             }else {
                 val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
-                    if(palette.autoLook==AutoIconStyle.DEFAULT)alpha=160
+                    if(palette.autoLook==AutoIconStyle.DEFAULT && palette.logoOverride==null)alpha=160
                     else
                         colorFilter = android.graphics.ColorMatrixColorFilter(tint(palette, source, 1f - transparency / 100f))
                 }
@@ -80,7 +80,7 @@ object IconBitmapProcessor {
      */
     private fun tint(palette: com.cosmod.launcherglass.util.IconPalette, source: ArtworkSource, alpha: Float): android.graphics.ColorMatrix {
         val dark = palette.background
-        val light = palette.foreground
+        val light = palette.logoColor
         fun mix(channel: Int, toWhite: Float) = channel + (255 - channel) * toWhite
         val darkRgb = floatArrayOf(android.graphics.Color.red(dark) * .55f, android.graphics.Color.green(dark) * .55f, android.graphics.Color.blue(dark) * .55f)
         val lightRgb = floatArrayOf(mix(android.graphics.Color.red(light), .25f), mix(android.graphics.Color.green(light), .25f), mix(android.graphics.Color.blue(light), .25f))

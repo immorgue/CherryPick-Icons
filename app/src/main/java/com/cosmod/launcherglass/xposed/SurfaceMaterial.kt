@@ -144,7 +144,7 @@ internal object SurfaceMaterial {
         IconGlassHook.registerMaterialView(view)
         // Clear glass (blur off) needs no wallpaper sample at all.
         val clear=IconMaterialRenderer.clearGlass(style)
-        val sourceWallpaper=if(clear)null else (if(style.folder)WallpaperHelper.getFolderWallpaper(view.context)else WallpaperHelper.getBlurredWallpaper(view.context)) ?: return false
+        val sourceWallpaper=if(clear)null else (if(style.folder)WallpaperHelper.getFolderWallpaper(view.context,style.folderBackdrop)else WallpaperHelper.getBlurredWallpaper(view.context)) ?: return false
         // Native drag preview Picture: leave the footprint empty; the DragView
         // draws this material live (see DragPreviewMaterial).
         if(DragPreviewMaterial.captures(canvas) && DragPreviewMaterial.captureSurface(canvas,view,
@@ -169,7 +169,7 @@ internal object SurfaceMaterial {
             val screenW=metrics.widthPixels;val screenH=metrics.heightPixels
             val plateColor=style.plateColor ?: PrefsHelper.plateColor(SurfaceTone.base())
             if(NativeSurfaceLive.capture(canvas,shape.mask.width,shape.mask.height){target ->
-                val retained=if(clear)null else ((if(style.folder)WallpaperHelper.getFolderWallpaper()else WallpaperHelper.getBlurredWallpaper())
+                val retained=if(clear)null else ((if(style.folder)WallpaperHelper.getFolderWallpaper(backdrop=style.folderBackdrop)else WallpaperHelper.getBlurredWallpaper())
                     ?.takeUnless {it.isRecycled} ?: sourceWallpaper?.takeUnless {it.isRecycled})
                 val image=retained?.let {WallpaperHelper.forCanvas(it,target)}
                 val screen=NativeSurfaceLive.sampleBounds(capturedBounds) ?: resting

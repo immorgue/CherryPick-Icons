@@ -361,13 +361,15 @@ internal object LauncherAutoMenu {
             if (PrefsHelper.glyphShadow) PrefsHelper.shadowOpacity else 0,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeOpacity else 0,
             PrefsHelper.glyphStrokeWidth, PrefsHelper.glyphStrokeBrightness, PrefsHelper.glyphBottomShade,
-            PrefsHelper.gradientOpacity
+            PrefsHelper.gradientOpacity, com.cosmod.launcherglass.util.LogoColor.read(settings) ?: 0
         )
         private var appliedLayers = designLayers()
         private val changed:(Bundle,Boolean)->Unit={next,ok ->
             if(!closing && !disposed){
                 val read=AutoMenuBridge.hasRead
+                val nextLogo=com.cosmod.launcherglass.util.LogoColor.read(next)
                 val needsUpdate=available!=ok || (!ok && received!=read) || appliedLayers!=designLayers() ||
+                    nextLogo!=com.cosmod.launcherglass.util.LogoColor.read(settings) ||
                     Auto.defaults.keys.any {next.get(it)!=settings.get(it)} ||
                     next.getBoolean(SettingsProvider.KEY_HAZE_ENABLED)!=settings.getBoolean(SettingsProvider.KEY_HAZE_ENABLED) ||
                     next.get(SettingsProvider.KEY_NATIVE_ICON_DARK)!=settings.get(SettingsProvider.KEY_NATIVE_ICON_DARK)
@@ -441,13 +443,17 @@ internal object LauncherAutoMenu {
             }
             controls.addView(modes, LinearLayout.LayoutParams(-1, -2).apply { topMargin = d(12) })
             val colorRows=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL}
-            for((component,key,title)in listOf(Triple(0,Auto.HUE,R.string.ui_auto_icons_hue),Triple(1,Auto.SATURATION,R.string.ui_auto_icons_saturation))){
+            for((component,key,title)in listOf(
+                Triple(0,Auto.HUE,R.string.ui_auto_icons_hue),
+                Triple(1,Auto.SATURATION,R.string.ui_auto_icons_saturation),
+                Triple(2,Auto.BRIGHTNESS,R.string.ui_blur_brightness))){
                 val band=ColorBand(controlContext,component,compact=true,insetDp=0f,forceDark=true).apply {
                     contentDescription=s(title)
                     onChange={next,finished ->
                         if(enabled()){
                             bands.forEach {it.setColor(if(component==0)next else value(Auto.HUE),
-                                if(component==1)next else value(Auto.SATURATION),85)}
+                                if(component==1)next else value(Auto.SATURATION),
+                                if(component==2)next else value(Auto.BRIGHTNESS))}
                             if(finished)choose(key to next)
                         }
                     }
@@ -730,7 +736,7 @@ internal object LauncherAutoMenu {
             hazeButton.isSelected=supportsHaze && settings.getBoolean(SettingsProvider.KEY_HAZE_ENABLED)
             hazeButton.contentDescription=s(if(!supportsHaze)R.string.ui_auto_launcher_haze_unavailable
                 else if(hazeButton.isSelected)R.string.ui_auto_launcher_haze_off else R.string.ui_auto_launcher_haze_on)
-            bands.forEach {it.setColor(value(Auto.HUE),value(Auto.SATURATION),85)}
+            bands.forEach {it.setColor(value(Auto.HUE),value(Auto.SATURATION),value(Auto.BRIGHTNESS))}
             if(sections.indices.all {kotlin.math.abs(sections[it].shown-targets[it])<.5f} && morph?.isRunning!=true){
                 setVisibleHeight(minOf(panelHeight.toFloat(),baseHeight+sections.sumOf {it.shown.toDouble()}.toFloat()))
                 fitGlass(panel.visibleHeight.roundToInt())
@@ -884,12 +890,13 @@ internal object LauncherAutoMenu {
                 val next=when(look){
                     Auto.DEFAULT ->listOf(nativeDark.hashCode())
                     Auto.CLEAR ->listOf(value(Auto.THEME))
-                    Auto.TINTED ->listOf(Auto.THEME,Auto.SOURCE,Auto.HUE,Auto.SATURATION).map(::value)
+                    Auto.TINTED ->listOf(Auto.THEME,Auto.SOURCE,Auto.HUE,Auto.SATURATION,Auto.BRIGHTNESS).map(::value)
                     else ->listOf(look)
                 } + appliedLayers
                 if(stamp==next)return
                 val colors=com.cosmod.launcherglass.util.AutoIconPalette.resolve(
-                    activity,Bundle(settings).apply {putInt(Auto.ENGINE,1);putInt(Auto.LOOK,look)},nativeDark) ?: return
+                    activity,Bundle(settings).apply {putInt(Auto.ENGINE,1);putInt(Auto.LOOK,look)},nativeDark)
+                    ?.copy(logoOverride=com.cosmod.launcherglass.util.LogoColor.read(settings)) ?: return
                 stamp=next
                 if(animate && !dirty && node.hasDisplayList() && ValueAnimator.areAnimatorsEnabled()){
                     stop()

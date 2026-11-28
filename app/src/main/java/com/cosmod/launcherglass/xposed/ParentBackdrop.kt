@@ -84,7 +84,7 @@ internal object ParentBackdrop {
     private fun sample(owner:View,plate:Plate,wallpaper:Bitmap):Sample? {
         if(plate.frame==frame && plate.frameImage===wallpaper)return plate.sample
         plate.frame=frame;plate.frameImage=wallpaper
-        val image=if(plate.style.folder)WallpaperHelper.getFolderWallpaper(owner.context) ?: wallpaper
+        val image=if(plate.style.folder)WallpaperHelper.getFolderWallpaper(owner.context,plate.style.folderBackdrop) ?: wallpaper
             else WallpaperHelper.getBlurredWallpaper(owner.context) ?: wallpaper
         if(image.isRecycled || plate.mask.isRecycled)return null
         val world=Matrix()

@@ -1,5 +1,21 @@
 # Изменения
 
+## v0.3.254 Beta
+
+### Русский
+
+- Обновлён интерфейс COUI и добавлен каталог компонентов.
+- Исправлен свайп в больших папках и сброс раскладки после разблокировки.
+- В Auto работают настройки размытия и преломления. Обычные папки по умолчанию прозрачные, можно выбрать покраску под иконки.
+- Добавлена яркость для пипетки Tinted и отдельный цвет логотипов в настройках разработчика.
+
+### English
+
+- Updated the COUI interface and added a component catalog.
+- Fixed swiping in large folders and layout resets after unlocking.
+- Auto blur and refraction controls now apply. Regular folders default to clear glass and can match the icon tint.
+- Added brightness to the Tinted color picker and a separate logo color override in developer settings.
+
 ## v0.3.241 Beta
 
 ### Русский

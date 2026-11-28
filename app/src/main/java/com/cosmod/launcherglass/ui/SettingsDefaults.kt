@@ -1,6 +1,7 @@
 package com.cosmod.launcherglass.ui
 
 import com.cosmod.launcherglass.util.AutoIconStyle
+import com.cosmod.launcherglass.util.LogoColor
 
 /** Defaults for absent keys only. Existing installations retain their saved values. */
 object SettingsDefaults {
@@ -198,6 +199,8 @@ object SettingsDefaults {
         SettingsProvider.KEY_DOCK_ENABLED to true,
         SettingsProvider.KEY_DOCK_AUTO_LENGTH to true,
         SettingsProvider.KEY_DOCK_AUTO_APPEARANCE to true,
+        SettingsProvider.KEY_AUTO_FOLDER_TINT to false,
+        LogoColor.ENABLED to false,
         SettingsProvider.KEY_PHOTO_WIDGET_BLUR to false,
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS to false,
         SettingsProvider.KEY_WEATHER_WIDGET_GLASS to false,
@@ -278,7 +281,10 @@ object SettingsDefaults {
         SettingsProvider.KEY_KYANT_VIBRANCY to 100,
         SettingsProvider.KEY_STROKE_OPACITY to 52,
         SettingsProvider.KEY_SHADOW_OPACITY to 38,
-        SettingsProvider.KEY_GRADIENT_OPACITY to 44
+        SettingsProvider.KEY_GRADIENT_OPACITY to 44,
+        LogoColor.HUE to 0,
+        LogoColor.SATURATION to 0,
+        LogoColor.BRIGHTNESS to 100,
     ) + com.cosmod.launcherglass.util.DesktopSizing.defaults + AutoIconStyle.defaults
     private val dockDefaults=mapOf(
         "dock_kyant_width" to 80,"dock_kyant_dispersion" to 148,"dock_kyant_highlight" to 70,

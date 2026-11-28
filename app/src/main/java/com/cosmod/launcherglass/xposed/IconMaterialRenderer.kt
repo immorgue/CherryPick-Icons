@@ -488,13 +488,17 @@ object IconMaterialRenderer {
         var restored=false
         val scroll=com.cosmod.launcherglass.util.LiveBlurEngine.wallpaperScrollRatio
         var folderImage:Bitmap?=null
+        var transparentFolderImage:Bitmap?=null
         for((drawable,sampler) in entries){
             restored=restoreSample(sampler) || restored
             if(holdWorkspaceSample(view,sampler)){sampler.staticHeld=true;continue}
             val scope=sampler.origin?.get() ?: view
-            val image=if(sampler.style.folder){
-                folderImage ?: (com.cosmod.launcherglass.util.WallpaperHelper.getFolderWallpaper(view.context) ?: wallpaper).also {folderImage=it}
-            }else wallpaper
+            val image=if(!sampler.style.folder)wallpaper else when(sampler.style.folderBackdrop){
+                FolderBackdrop.ICON -> wallpaper
+                FolderBackdrop.OWN -> folderImage ?: (com.cosmod.launcherglass.util.WallpaperHelper.getFolderWallpaper(view.context) ?: wallpaper).also {folderImage=it}
+                FolderBackdrop.TRANSPARENT -> transparentFolderImage ?: (com.cosmod.launcherglass.util.WallpaperHelper
+                    .getFolderWallpaper(view.context,FolderBackdrop.TRANSPARENT) ?: wallpaper).also {transparentFolderImage=it}
+            }
             val parent=ParentBackdrop.resolve(scope,drawable,image,includeHidden=sampler.origin?.get()!=null)
             val page=sampler.previewPage
             val pageRevision=page?.revision ?: -1L
@@ -989,12 +993,12 @@ object IconMaterialRenderer {
         val wrapperH=h+2*margin
 
         val levels=sceneLevels(dragView) ?: return false
-        val wallpaper=(if(style.folder)com.cosmod.launcherglass.util.WallpaperHelper.getFolderWallpaper(owner.context)
+        val wallpaper=(if(style.folder)com.cosmod.launcherglass.util.WallpaperHelper.getFolderWallpaper(owner.context,style.folderBackdrop)
             else com.cosmod.launcherglass.util.WallpaperHelper.getBlurredWallpaper(owner.context)) ?: return false
         if(wallpaper.isRecycled || wallpaper.width<=0 || wallpaper.height<=0)return false
 
         // Scene: launcher layers below the DragView, mapped into plate space.
-        val processing=if(style.folder && FolderSettings.own)FolderSettings.processing else null
+        val processing=if(style.folder)FolderSettings.processingFor(style) else null
         val vibrancy=processing?.vibrancy ?: PrefsHelper.blurVibrancy
         val lightening=processing?.lightening ?: PrefsHelper.blurLightening
         val blurKey=listOf<Any?>(radius,vibrancy,lightening,style.finish.transparency)

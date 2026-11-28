@@ -77,6 +77,7 @@ object PrefsHelper {
     val colorOnly:Boolean get()=blurStyle==SettingsProvider.BLUR_STYLE_COLOR
     val iconBackdropEnabled:Boolean get()=com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled)
     val backdropEnabled:Boolean get()=(dockEnabled && DockSettings.needsOwnBackdrop) ||
+        (folderBlurEnabled && FolderSettings.needsTransparentBackdrop) ||
         com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled && (FeaturePolicy.icons || folderBlurEnabled || dockEnabled || widgetGlassEnabled),
             iconPalette.autoLook<0 && FolderSettings.own && folderBlurEnabled)
     val kyantGlass:Boolean get()=blurStyle!=SettingsProvider.BLUR_STYLE_COLOR && android.os.Build.VERSION.SDK_INT>=33
@@ -279,7 +280,7 @@ object PrefsHelper {
             val widgetChanged=newPhotoWidgetBlur!=photoWidgetBlur || newPhotoWidgetOpacity!=photoWidgetOpacity || newPhotoWidgetTint!=photoWidgetTint ||
                 newPhotoWidgetWidth!=photoWidgetLiquidWidth || newPhotoWidgetDistortion!=photoWidgetLiquidDistortion ||
                 newClockWidget != clockWidget || newWeatherWidget != weatherWidget
-            val newBlurRadius = if(autoAppearance)10 else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
+            val newBlurRadius = if(autoAppearance)AutoIconStyle.value(bundle,AutoIconStyle.BLUR_RADIUS) else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
                 bundle.getInt(SettingsProvider.KEY_BLUR_RADIUS, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_RADIUS)).coerceIn(0,50) else 0
             val newBlurMode = bundle.getInt(SettingsProvider.KEY_BLUR_MODE, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_MODE))
             val blurStyleChanged=newBlurStyle!=blurStyle
@@ -287,7 +288,7 @@ object PrefsHelper {
             val newBlurQuality=if(developer)bundle.getInt(SettingsProvider.KEY_BLUR_QUALITY,SettingsDefaults.integer(SettingsProvider.KEY_BLUR_QUALITY)).coerceIn(0,100)else 0
             val newLiquidWidth=bundle.getInt(SettingsProvider.KEY_LIQUID_WIDTH,SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_WIDTH)).coerceIn(0,100)
             val newLiquidDistortion=bundle.getInt(SettingsProvider.KEY_LIQUID_DISTORTION,SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_DISTORTION)).coerceIn(0,300)
-            val newKyant=if(autoAppearance)KyantOptics.automatic else KyantOptics.read(bundle)
+            val newKyant=if(autoAppearance)KyantOptics.forAutomaticIcons(bundle) else KyantOptics.read(bundle)
             val geometryChanged=newLiquidWidth!=liquidWidth || newLiquidDistortion!=liquidDistortion || newKyant!=kyant
             val qualityChanged=newBlurQuality!=blurQuality
             val newLiveFps = bundle.getInt(SettingsProvider.KEY_LIVE_FPS, SettingsDefaults.integer(SettingsProvider.KEY_LIVE_FPS))
@@ -332,13 +333,14 @@ object PrefsHelper {
                 bundle.getInt(SettingsProvider.KEY_ICON_COLOR_THEME,0),nativeDarkIcons)
             val clearIcons = bundle.getInt(SettingsProvider.KEY_ICON_APPEARANCE, 1) == 0
             val colorKeys = SettingsProvider.colorKeys(darkIcons)
-            val newPalette = com.cosmod.launcherglass.util.AutoIconPalette.resolve(context, bundle, nativeDarkIcons)
+            val newPalette = (com.cosmod.launcherglass.util.AutoIconPalette.resolve(context, bundle, nativeDarkIcons)
                 ?: com.cosmod.launcherglass.util.IconPalette.resolve(
                 context, bundle.getInt(SettingsProvider.KEY_COLOR_MODE, 0),
                 bundle.getInt(colorKeys[0], SettingsDefaults.integer(colorKeys[0])),
                 bundle.getInt(colorKeys[1], SettingsDefaults.integer(colorKeys[1])),
                 if (clearIcons) bundle.getInt(SettingsProvider.KEY_CLEAR_BRIGHTNESS, SettingsDefaults.integer(SettingsProvider.KEY_CLEAR_BRIGHTNESS))
-                else bundle.getInt(colorKeys[2], SettingsDefaults.integer(colorKeys[2])), darkIcons, clearIcons)
+                else bundle.getInt(colorKeys[2], SettingsDefaults.integer(colorKeys[2])), darkIcons, clearIcons))
+                .copy(logoOverride = com.cosmod.launcherglass.util.LogoColor.read(bundle))
             if (newPalette.autoLook >= 0) newBgOpacity = com.cosmod.launcherglass.util.AutoIconStyle.opacity(newPalette.autoLook, newPalette.autoDark)
             val newBlurVibrancy=if(autoAppearance)100 else if(toneEnabled)bundle.getInt(SettingsProvider.KEY_BLUR_VIBRANCY,0).coerceIn(0,200)else 0
             val vibrancyChanged=newBlurVibrancy!=blurVibrancy
@@ -427,8 +429,8 @@ object PrefsHelper {
             glyphShadow = newGlyphShadow
             shadowOpacity = newShadowOpacity
             gradientOpacity = newGradientOpacity
-            val folderChanged=FolderSettings.update(bundle)
-            if(folderChanged || (FolderSettings.own && folderEnabledChanged))WallpaperHelper.invalidate()
+            val folderChanged=FolderSettings.updateFolder(bundle)
+            if(folderChanged || (folderEnabledChanged && (FolderSettings.own || FolderSettings.needsTransparentBackdrop)))WallpaperHelper.invalidate()
             val dockSettingsChanged=DockSettings.update(bundle)
             if(dockSettingsChanged || (DockSettings.hasOwnAppearance && newDockEnabled!=wasDockEnabled))WallpaperHelper.invalidate()
             WallpaperHelper.onProcessingSettingsChanged()

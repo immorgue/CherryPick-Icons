@@ -79,7 +79,8 @@ internal object SettingsTransfer {
             SettingsProvider.KEY_KYANT_WIDTH, SettingsProvider.KEY_KYANT_DISTORTION,
             SettingsProvider.KEY_KYANT_HIGHLIGHT, SettingsProvider.KEY_KYANT_DISPERSION -> 0L..300L
             SettingsProvider.KEY_KYANT_VIBRANCY -> 0L..400L
-            SettingsProvider.KEY_COLOR_HUE, SettingsProvider.KEY_LIGHT_HUE, SettingsProvider.KEY_DARK_HUE -> 0L..360L
+            SettingsProvider.KEY_COLOR_HUE, SettingsProvider.KEY_LIGHT_HUE, SettingsProvider.KEY_DARK_HUE,
+            com.cosmod.launcherglass.util.LogoColor.HUE -> 0L..360L
             SettingsProvider.KEY_BLUR_SATURATION, SettingsProvider.KEY_BLUR_VIBRANCY -> 0L..200L
             SettingsProvider.KEY_LIQUID_DISTORTION, SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_DISTORTION -> 0L..300L
             SettingsProvider.KEY_BLUR_RADIUS -> 0L..50L

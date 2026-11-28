@@ -162,6 +162,10 @@ class SettingsProvider : ContentProvider() {
                 bundle.putBoolean(KEY_DOCK_AUTO_LENGTH,prefs.getBoolean(KEY_DOCK_AUTO_LENGTH,SettingsDefaults.boolean(KEY_DOCK_AUTO_LENGTH)))
                 bundle.putBoolean(KEY_DOCK_AUTO_APPEARANCE,
                     prefs.getBoolean(KEY_DOCK_AUTO_APPEARANCE,SettingsDefaults.boolean(KEY_DOCK_AUTO_APPEARANCE)))
+                bundle.putBoolean(KEY_AUTO_FOLDER_TINT,prefs.getBoolean(KEY_AUTO_FOLDER_TINT,false))
+                val logo = com.cosmod.launcherglass.util.LogoColor
+                bundle.putBoolean(logo.ENABLED,prefs.getBoolean(logo.ENABLED,false))
+                for(key in logo.controls)bundle.putInt(key,prefs.getInt(key,SettingsDefaults.integer(key)))
                 for(key in listOf(KEY_DOCK_SIDE_PADDING,KEY_DOCK_VERTICAL_PADDING,KEY_DOCK_RADIUS,KEY_DOCK_BLUR_HEIGHT,KEY_DOCK_BLUR_Y))bundle.putInt(key,prefs.getInt(key,SettingsDefaults.integer(key)))
                 bundle.putInt(KEY_ARTWORK_TRANSPARENCY,prefs.getInt(KEY_ARTWORK_TRANSPARENCY,SettingsDefaults.integer(KEY_ARTWORK_TRANSPARENCY)).coerceIn(0,100))
                 bundle.putInt(KEY_NATIVE_FLUX_SUPPORT,prefs.getInt(KEY_NATIVE_FLUX_SUPPORT,0))
@@ -264,6 +268,10 @@ class SettingsProvider : ContentProvider() {
                     if(b.containsKey(KEY_DOCK_ENABLED))editor.putBoolean(KEY_DOCK_ENABLED,b.getBoolean(KEY_DOCK_ENABLED))
                     if(b.containsKey(KEY_DOCK_AUTO_LENGTH))editor.putBoolean(KEY_DOCK_AUTO_LENGTH,b.getBoolean(KEY_DOCK_AUTO_LENGTH))
                     if(b.containsKey(KEY_DOCK_AUTO_APPEARANCE))editor.putBoolean(KEY_DOCK_AUTO_APPEARANCE,b.getBoolean(KEY_DOCK_AUTO_APPEARANCE))
+                    if(b.containsKey(KEY_AUTO_FOLDER_TINT))editor.putBoolean(KEY_AUTO_FOLDER_TINT,b.getBoolean(KEY_AUTO_FOLDER_TINT))
+                    val logo = com.cosmod.launcherglass.util.LogoColor
+                    if(b.containsKey(logo.ENABLED))editor.putBoolean(logo.ENABLED,b.getBoolean(logo.ENABLED))
+                    for(key in logo.controls)if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,if(key==logo.HUE)360 else 100))
                     for(key in listOf(KEY_DOCK_SIDE_PADDING,KEY_DOCK_VERTICAL_PADDING))if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,DOCK_PADDING_MAX))
                     if(b.containsKey(KEY_DOCK_BLUR_HEIGHT))editor.putInt(KEY_DOCK_BLUR_HEIGHT,b.getInt(KEY_DOCK_BLUR_HEIGHT).coerceIn(50,200))
                     if(b.containsKey(KEY_DOCK_BLUR_Y))editor.putInt(KEY_DOCK_BLUR_Y,b.getInt(KEY_DOCK_BLUR_Y).coerceIn(-120,120))
@@ -422,6 +430,7 @@ class SettingsProvider : ContentProvider() {
         /** On: the dock fits the hotseat icons and animates its width; off: it spans the full hotseat row. */
         const val KEY_DOCK_AUTO_LENGTH = "dock_auto_length"
         const val KEY_DOCK_AUTO_APPEARANCE = "dock_auto_appearance"
+        const val KEY_AUTO_FOLDER_TINT = "auto_folder_tint"
         const val DOCK_PADDING_MAX = 150
         /** Experimental (developer mode): transparency (0..100 %) of the tint over icons that are a full picture without a plate. */
         const val KEY_ARTWORK_TRANSPARENCY = "artwork_transparency"

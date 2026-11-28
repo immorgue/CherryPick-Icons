@@ -172,7 +172,7 @@ internal object TransitionCapture {
     fun isViewCapture(drawable:Drawable)=((drawable as? BitmapDrawable)?.bitmap)?.let {captures[it]==true} ?: false
     /** Record native badges/labels once and retain exact material geometry as GPU recipes. */
     fun drawHardware(view:View,canvas:Canvas):Boolean {
-        if(!PrefsHelper.backdropEnabled || (PrefsHelper.colorOnly && FolderSettings.style().colorOnly))return false
+        if(!PrefsHelper.backdropEnabled || (PrefsHelper.colorOnly && FolderSettings.regularStyle().colorOnly))return false
         if(target.get()!==view || recording.get()==true || canvas.isHardwareAccelerated || !PrefsHelper.enabled)return false
         if(view.width<=0 || view.height<=0)return false
         val key=source(view)

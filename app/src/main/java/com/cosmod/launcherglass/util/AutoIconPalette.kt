@@ -74,8 +74,10 @@ object AutoIconPalette {
                 val hue = if (manual) settings.getInt(AutoIconStyle.HUE, 220).coerceIn(0, 360) else wallpaper.hue
                 val saturation = if (manual) settings.getInt(AutoIconStyle.SATURATION, 55).coerceIn(0, 100) else wallpaper.saturation
                 val s = saturation / 100f
-                val plateValue=if(manual).86f else (.45f+wallpaper.brightness*.45f).coerceIn(.58f,.86f)
-                val glyphValue=if(manual).94f else (.52f+wallpaper.brightness*.4f).coerceIn(.62f,.90f)
+                val brightness = AutoIconStyle.value(settings, AutoIconStyle.BRIGHTNESS) / 100f
+                val plateValue=if(manual)brightness else (.45f+wallpaper.brightness*.45f).coerceIn(.58f,.86f)
+                val glyphValue=if(manual)(brightness / .86f * .94f).coerceAtMost(1f)
+                    else (.52f+wallpaper.brightness*.4f).coerceIn(.62f,.90f)
                 result(Color.HSVToColor(floatArrayOf(hue.toFloat(), if (dark) s * .70f else s * .75f,
                     if (dark) plateValue * .39f else plateValue)),
                     if (dark) Color.HSVToColor(floatArrayOf(hue.toFloat(), s * .65f, glyphValue)) else 0xeeffffff.toInt(), hue, saturation)

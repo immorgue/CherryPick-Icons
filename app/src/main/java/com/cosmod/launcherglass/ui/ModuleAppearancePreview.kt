@@ -123,9 +123,13 @@ internal class ModuleAppearancePreview(
             AutoIconStyle.defaults.forEach { (key, fallback) -> putInt(key, prefs.getInt(key, fallback)) }
             automaticLook?.let { putInt(AutoIconStyle.ENGINE,1);putInt(AutoIconStyle.LOOK,it) }
         }
-        PrefsHelper.iconPalette=paletteOverride ?: AutoIconPalette.resolve(context, appearance,
+        val bundle=Bundle().apply {
+            for((key,value) in prefs.all)when(value){is Int->putInt(key,value);is Boolean->putBoolean(key,value)}
+        }
+        PrefsHelper.iconPalette=(paletteOverride ?: AutoIconPalette.resolve(context, appearance,
             prefs.getBoolean(Keys.KEY_NATIVE_ICON_DARK,IconPalette.isSystemDark(context))) ?: IconPalette.resolve(context,n(Keys.KEY_COLOR_MODE),n(keys[0]),n(keys[1]),
-            if(clear)n(Keys.KEY_CLEAR_BRIGHTNESS)else n(keys[2]),dark,clear)
+            if(clear)n(Keys.KEY_CLEAR_BRIGHTNESS)else n(keys[2]),dark,clear))
+            .copy(logoOverride = com.cosmod.launcherglass.util.LogoColor.read(bundle))
         val design=b(Keys.KEY_DESIGN_ENABLED)
         PrefsHelper.iconStroke=design && b(Keys.KEY_ICON_STROKE)
         PrefsHelper.strokeOpacity=n(Keys.KEY_STROKE_OPACITY)
@@ -151,15 +155,12 @@ internal class ModuleAppearancePreview(
         PrefsHelper.blurQuality=if(b(Keys.KEY_DEVELOPER_MODE))n(Keys.KEY_BLUR_QUALITY)else 0
         PrefsHelper.gpuEffects=!b(Keys.KEY_DEVELOPER_MODE) || b(Keys.KEY_GPU_EFFECTS)
         PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(vibrancy,PrefsHelper.iconPalette)
-        val bundle=Bundle().apply {
-            for((key,value) in prefs.all)when(value){is Int->putInt(key,value);is Boolean->putBoolean(key,value)}
-        }
         PrefsHelper.kyant=KyantOptics.read(bundle)
         if(PrefsHelper.iconPalette.autoLook>=0){
             // Automatic presets do not overwrite or inherit the custom color/blur controls.
             PrefsHelper.blurStyle=AutoIconStyle.materialMode(appearance.getInt(AutoIconStyle.MATERIAL,1),android.os.Build.VERSION.SDK_INT>=33)
-            PrefsHelper.blurRadius=10
-            PrefsHelper.kyant=KyantOptics.automatic
+            PrefsHelper.blurRadius=AutoIconStyle.value(appearance,AutoIconStyle.BLUR_RADIUS)
+            PrefsHelper.kyant=KyantOptics.forAutomaticIcons(appearance)
             saturation=100
             PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(100,PrefsHelper.iconPalette)
         }
@@ -167,7 +168,7 @@ internal class ModuleAppearancePreview(
         PrefsHelper.glassFinish=GlassFinish(
             MaterialMode.blurTransparency(PrefsHelper.blurStyle,auto,b(Keys.KEY_DEVELOPER_MODE),n(Keys.KEY_BLUR_TRANSPARENCY)),
             (auto || b(Keys.KEY_DEVELOPER_MODE)) && android.os.Build.VERSION.SDK_INT>=33 && b(Keys.KEY_HAZE_ENABLED))
-        FolderSettings.update(bundle)
+        FolderSettings.updateFolder(bundle)
         DockSettings.update(bundle)
         iconGlass=GlassStyle.icons().copy(plateColor=PrefsHelper.plateColor(PrefsHelper.iconPalette.background,saturation))
         iconProcessing=ScopedGlassSettings.Processing(iconGlass.radius,PrefsHelper.blurQuality,if(auto)100 else vibrancy,
@@ -373,8 +374,8 @@ internal class ModuleAppearancePreview(
         val left=(w-size)/2;val top=(h-size)/2
         val bounds=RectF(left,top,left+size,top+size)
         if(desktopFeature(Keys.KEY_FOLDER_BLUR_ENABLED)){
-            val style=FolderSettings.style().let {if(FolderSettings.own)it else it.copy(plateColor=iconGlass.plateColor)}
-            drawPlate(canvas,bounds,style,if(FolderSettings.own)FolderSettings.processing else iconProcessing)
+            val style=FolderSettings.regularStyle()
+            drawPlate(canvas,bounds,style,FolderSettings.processingFor(style) ?: iconProcessing)
         }
         val edge=size*.34f
         repeat(minOf(icons.size,4)){index ->

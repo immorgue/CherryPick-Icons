@@ -11,8 +11,8 @@ android {
         applicationId = "com.cosmod.launcherglass"
         minSdk = 31
         targetSdk = 35
-        versionCode = 553
-        versionName = "0.3.253-dev"
+        versionCode = 554
+        versionName = "0.3.254-dev"
     }
 
     signingConfigs {

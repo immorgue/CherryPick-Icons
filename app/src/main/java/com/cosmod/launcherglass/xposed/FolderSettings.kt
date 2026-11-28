@@ -71,12 +71,8 @@ internal open class ScopedGlassSettings(private val keys:ScopedSettingsKeys,priv
         auto=autoDock
         own=separate
         if(autoDock) {
-            val refract=Build.VERSION.SDK_INT>=33
-            val radius=6
-            val transparency=if(refract)SettingsDefaults.integer(SettingsProvider.KEY_BLUR_TRANSPARENCY)else 0
-            processing=Processing(radius,0,25,50,refract,refract,transparency)
-            selected=geometry(GlassStyle(refract,0,0,radius,0,null,plateColor=0,
-                kyant=KyantOptics.automatic.takeIf {refract},finish=GlassFinish(transparency)))
+            processing=TransparentGlass.processing
+            selected=geometry(TransparentGlass.style)
             return true
         }
         if(!separate){
@@ -109,6 +105,41 @@ internal open class ScopedGlassSettings(private val keys:ScopedSettingsKeys,priv
     }
 }
 
-internal object FolderSettings:ScopedGlassSettings(FolderSettingsKeys,true)
+internal object TransparentGlass {
+    private val refract = Build.VERSION.SDK_INT >= 33
+    private val transparency = if(refract) SettingsDefaults.integer(SettingsProvider.KEY_BLUR_TRANSPARENCY) else 0
+    val processing = ScopedGlassSettings.Processing(6,0,25,50,refract,refract,transparency)
+    val style = GlassStyle(refract,0,0,processing.radius,0,null,plateColor=0,
+        kyant=KyantOptics.automatic.takeIf {refract},finish=GlassFinish(transparency))
+    val folderStyle = style.copy(folder=true,folderBackdrop=FolderBackdrop.TRANSPARENT)
+}
+
+internal object FolderSettings:ScopedGlassSettings(FolderSettingsKeys,true) {
+    @Volatile private var automatic = false
+    @Volatile private var matchIcons = false
+    val needsTransparentBackdrop get() = automatic && !matchIcons
+
+    fun updateFolder(bundle: Bundle): Boolean {
+        val nextAutomatic = PrefsHelper.iconPalette.autoLook >= 0
+        val nextMatch = nextAutomatic && bundle.getBoolean(SettingsProvider.KEY_AUTO_FOLDER_TINT)
+        val changed = automatic != nextAutomatic || matchIcons != nextMatch
+        automatic = nextAutomatic
+        matchIcons = nextMatch
+        val scopedChanged = update(bundle)
+        return changed || scopedChanged
+    }
+
+    fun regularStyle(): GlassStyle = when {
+        !automatic -> style()
+        matchIcons -> GlassStyle.icons().copy(folder=true,folderBackdrop=FolderBackdrop.ICON)
+        else -> TransparentGlass.folderStyle
+    }
+
+    fun processingFor(style: GlassStyle): Processing? = when(style.folderBackdrop){
+        FolderBackdrop.TRANSPARENT -> TransparentGlass.processing
+        FolderBackdrop.ICON -> null
+        FolderBackdrop.OWN -> processing.takeIf { own }
+    }
+}
 
 internal object DockSettings:ScopedGlassSettings(DockSettingsKeys,false)

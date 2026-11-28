@@ -23,5 +23,9 @@
     <string name="ui_auto_icons_dark_hint">Deep dark glass with the Flux accent on the symbol.</string>
     <string name="ui_auto_icons_clear_hint">Neutral translucent glass, balanced separately for light and dark.</string>
     <string name="ui_auto_icons_tinted_hint">Light colors the plate. Dark colors the symbol over a dark plate.</string>
+    <string name="ui_auto_folder_clear">Transparent</string>
+    <string name="ui_auto_folder_tinted">Match icons</string>
+    <string name="ui_auto_folder_tinted_hint">Use the current icon color and glass material.</string>
+    <string name="ui_developer_logo_color">Override icon logo color</string>
     <string name="ui_auto_icons_theme_hint">Auto chooses light or dark from the wallpaper. Your custom settings stay saved separately.</string>
 </resources>

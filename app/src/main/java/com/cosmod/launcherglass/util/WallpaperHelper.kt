@@ -67,19 +67,32 @@ object WallpaperHelper {
      * built next to every shared wallpaper candidate and published together
      * with it, so both always come from the same frame.
      */
-    private class OwnWallpaper(val settings:com.cosmod.launcherglass.xposed.ScopedGlassSettings,val enabled:()->Boolean,val tag:String) {
+    private class OwnWallpaper(val processing:()->com.cosmod.launcherglass.xposed.ScopedGlassSettings.Processing,
+        val needed:()->Boolean,val enabled:()->Boolean,val tag:String) {
         @Volatile var published:Bitmap?=null
         val candidates=java.util.WeakHashMap<Bitmap,Bitmap>()
-        fun active()=settings.needsOwnBackdrop && enabled() && PrefsHelper.enabled
+        fun active()=needed() && enabled() && PrefsHelper.enabled
     }
-    private val folderOwn=OwnWallpaper(com.cosmod.launcherglass.xposed.FolderSettings,{PrefsHelper.folderBlurEnabled},"FolderMaterial")
-    private val dockOwn=OwnWallpaper(com.cosmod.launcherglass.xposed.DockSettings,{PrefsHelper.dockEnabled},"DockMaterial")
+    private val folderOwn=com.cosmod.launcherglass.xposed.FolderSettings.let { scope ->
+        OwnWallpaper({scope.processing},{scope.needsOwnBackdrop},{PrefsHelper.folderBlurEnabled},"FolderMaterial")
+    }
+    private val dockOwn=com.cosmod.launcherglass.xposed.DockSettings.let { scope ->
+        OwnWallpaper({scope.processing},{scope.needsOwnBackdrop},{PrefsHelper.dockEnabled},"DockMaterial")
+    }
+    private val transparentFolder=OwnWallpaper({com.cosmod.launcherglass.xposed.TransparentGlass.processing},
+        {com.cosmod.launcherglass.xposed.FolderSettings.needsTransparentBackdrop},{PrefsHelper.folderBlurEnabled},"FolderMaterial")
     private fun scoped(own:OwnWallpaper,context:Context?):Bitmap? {
         if(!PrefsHelper.backdropEnabled)return null
         val shared=getBlurredWallpaper(context)
-        return if(own.settings.needsOwnBackdrop)own.published?.takeUnless {it.isRecycled} ?: shared else shared
+        return if(own.needed())own.published?.takeUnless {it.isRecycled} ?: shared else shared
     }
-    fun getFolderWallpaper(context:Context?=null):Bitmap?=scoped(folderOwn,context)
+    fun getFolderWallpaper(context:Context?=null,
+        backdrop:com.cosmod.launcherglass.xposed.FolderBackdrop=com.cosmod.launcherglass.xposed.FolderBackdrop.OWN):Bitmap? =
+        when(backdrop) {
+            com.cosmod.launcherglass.xposed.FolderBackdrop.OWN -> scoped(folderOwn,context)
+            com.cosmod.launcherglass.xposed.FolderBackdrop.ICON -> getBlurredWallpaper(context)
+            com.cosmod.launcherglass.xposed.FolderBackdrop.TRANSPARENT -> scoped(transparentFolder,context)
+        }
     @Volatile private var staticDockWallpaper:Bitmap?=null
     @Volatile private var reuseStaticDock = true
     fun getDockWallpaper(context:Context?=null):Bitmap? {
@@ -91,10 +104,10 @@ object WallpaperHelper {
         // While a replacement loads, scoped() may still return the preceding
         // shared image. It is drawable, but must not become the pinned dock.
         if(!live && image!=null && cachedRevision==sourceRevision &&
-            (!dockOwn.settings.needsOwnBackdrop || dockOwn.published===image))staticDockWallpaper=image
+            (!dockOwn.needed() || dockOwn.published===image))staticDockWallpaper=image
         return image
     }
-    private data class Backdrops(val shared: Bitmap, val folder: Bitmap?, val dock: Bitmap?)
+    private data class Backdrops(val shared: Bitmap, val folder: Bitmap?, val dock: Bitmap?, val transparentFolder: Bitmap?)
     private class Dissolve(val previous: Backdrops, val next: Backdrops, val startedAt: Long, val captureEpoch: Long)
     @Volatile private var dissolve: Dissolve? = null
     private var wakeNeedsLiveFrame = false
@@ -103,6 +116,7 @@ object WallpaperHelper {
         blurredWallpaper = frame.shared
         folderOwn.published = frame.folder
         dockOwn.published = frame.dock
+        transparentFolder.published = frame.transparentFolder
         staticDockWallpaper = null
         wallpaperStamp++
     }
@@ -111,14 +125,15 @@ object WallpaperHelper {
     private fun publishBackdrops(candidate: Bitmap, animated: Boolean) {
         reuseStaticDock = true
         val next = Backdrops(candidate, synchronized(folderOwn.candidates) { folderOwn.candidates.remove(candidate) },
-            synchronized(dockOwn.candidates) { dockOwn.candidates.remove(candidate) })
+            synchronized(dockOwn.candidates) { dockOwn.candidates.remove(candidate) },
+            synchronized(transparentFolder.candidates) { transparentFolder.candidates.remove(candidate) })
         val old = blurredWallpaper?.takeUnless(Bitmap::isRecycled)
         if (!animated || old == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             dissolve = null
             applyBackdrops(next)
             return
         }
-        val previous = Backdrops(old, folderOwn.published, dockOwn.published)
+        val previous = Backdrops(old, folderOwn.published, dockOwn.published, transparentFolder.published)
         val swap = Dissolve(previous, next, SystemClock.uptimeMillis(), LauncherWallpaperCapture.captureEpoch)
         dissolve = swap
         advanceDissolve(swap)
@@ -139,8 +154,11 @@ object WallpaperHelper {
                     val next = swap.next
                     fun blend(from: Bitmap, to: Bitmap) = if (from === to) to else
                         GpuWallpaperBlur.dissolve(from, to, metrics.widthPixels, metrics.heightPixels, mix)
+                    val dock = next.dock?.let { blend(old.dock ?: old.shared, it) }
+                    val transparent = if(old.dock === old.transparentFolder && next.dock === next.transparentFolder) dock
+                        else next.transparentFolder?.let { blend(old.transparentFolder ?: old.shared, it) }
                     Backdrops(blend(old.shared, next.shared), next.folder?.let { blend(old.folder ?: old.shared, it) },
-                        next.dock?.let { blend(old.dock ?: old.shared, it) })
+                        dock,transparent)
                 }.getOrNull() else null
                 synchronized(this) {
                     if (dissolve !== swap) return@execute
@@ -156,7 +174,15 @@ object WallpaperHelper {
         }, 28L)
     }
     private fun withFolder(candidate:Bitmap,raw:Bitmap):Bitmap {
-        for(own in listOf(folderOwn,dockOwn))if(own.active())withOwn(own,candidate,raw)
+        if(folderOwn.active())withOwn(folderOwn,candidate,raw)
+        if(dockOwn.active())withOwn(dockOwn,candidate,raw)
+        if(transparentFolder.active()){
+            val sameFrame=if(com.cosmod.launcherglass.xposed.DockSettings.auto)
+                synchronized(dockOwn.candidates){dockOwn.candidates[candidate]} else null
+            if(sameFrame!=null)
+                synchronized(transparentFolder.candidates){transparentFolder.candidates[candidate]=sameFrame}
+            else withOwn(transparentFolder,candidate,raw)
+        }
         return candidate
     }
     private fun withOwn(own:OwnWallpaper,candidate:Bitmap,raw:Bitmap) {
@@ -169,7 +195,7 @@ object WallpaperHelper {
                 return
             }
         }
-        val options=own.settings.processing
+        val options=own.processing()
         val h=minOf(600+options.quality*12,raw.height)
         val w=(raw.width.toFloat()*h/raw.height).roundToInt().coerceAtLeast(1)
         val radius=LiquidOptics.blurRadius(options.radius,h,options.liquid)

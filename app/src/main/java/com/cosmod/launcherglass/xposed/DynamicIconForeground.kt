@@ -44,8 +44,8 @@ internal object DynamicIconForeground {
         if (entry.key != key) {
             val shader = entry.shader
             shader.setFloatUniform("background", Color.red(background)/255f, Color.green(background)/255f, Color.blue(background)/255f)
-            shader.setFloatUniform("foreground", Color.red(palette.foreground)/255f, Color.green(palette.foreground)/255f, Color.blue(palette.foreground)/255f)
-            shader.setFloatUniform("recolor", if (palette.usesThemeColors || palette.whiteGlyph) 1f else 0f)
+            shader.setFloatUniform("foreground", Color.red(palette.logoColor)/255f, Color.green(palette.logoColor)/255f, Color.blue(palette.logoColor)/255f)
+            shader.setFloatUniform("recolor", if (palette.colorsLogo) 1f else 0f)
             shader.setFloatUniform("height", bounds.height().toFloat())
             shader.setFloatUniform("volume", PrefsHelper.gradientOpacity / 100f)
             shader.setFloatUniform("bottomShade", PrefsHelper.glyphBottomShade * GlassVolume.GLYPH_SHADE_STRENGTH / 100f)

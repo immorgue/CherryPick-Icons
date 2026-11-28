@@ -386,7 +386,9 @@ class MainActivity : AppCompatActivity() {
             visiblePreviews.forEach { it.refresh() }
         }
         updateGates();updateStatus()
-        if(key in ModuleFeatures.keys || ScopedSettingsKeys.isOwnKey(key) || key==SettingsProvider.KEY_DEVELOPER_MODE || key==WallpaperProfiles.ENABLED || key==SettingsProvider.KEY_BLUR_STYLE)refreshControls()
+        if(key in ModuleFeatures.keys || ScopedSettingsKeys.isOwnKey(key) || key==SettingsProvider.KEY_DEVELOPER_MODE ||
+            key==WallpaperProfiles.ENABLED || key==SettingsProvider.KEY_BLUR_STYLE ||
+            key==AutoIconStyle.MATERIAL || key==com.cosmod.launcherglass.util.LogoColor.ENABLED)refreshControls()
     }
     private fun resetToDefaults(keys: List<String>) {
         val editor=prefs.edit()
@@ -1047,7 +1049,7 @@ class MainActivity : AppCompatActivity() {
                 selectionTint = color(M.attr.colorOutlineVariant)) { index ->
                 save(key, choices[index].first)
                 showPage(false)
-            }.apply { select(choices.indexOfFirst { it.first == number(key) }, false) }
+            }.apply { select(choices.indexOfFirst { it.first == number(key) }.coerceAtLeast(0), false) }
         }
         val strip=row().apply {
             setPadding(dp(3),dp(3),dp(3),dp(3))
@@ -1096,10 +1098,14 @@ class MainActivity : AppCompatActivity() {
                 1 to getString(R.string.ui_auto_icons_manual))),top=14,bottom=10)
             if(number(AutoIconStyle.SOURCE)==1){
                 val bands=mutableListOf<ColorBand>()
-                fun updateBands(){bands.forEach {it.setColor(number(AutoIconStyle.HUE),number(AutoIconStyle.SATURATION),90)}}
-                for((component,key) in listOf(0 to AutoIconStyle.HUE,1 to AutoIconStyle.SATURATION)){
+                fun updateBands(){bands.forEach {it.setColor(number(AutoIconStyle.HUE),
+                    number(AutoIconStyle.SATURATION),number(AutoIconStyle.BRIGHTNESS))}}
+                for((component,key,label) in listOf(
+                    Triple(0,AutoIconStyle.HUE,R.string.ui_auto_icons_hue),
+                    Triple(1,AutoIconStyle.SATURATION,R.string.ui_auto_icons_saturation),
+                    Triple(2,AutoIconStyle.BRIGHTNESS,R.string.ui_blur_brightness))){
                     val band=ColorBand(this,component,compact=true).apply {
-                        contentDescription=getString(if(component==0)R.string.ui_auto_icons_hue else R.string.ui_auto_icons_saturation)
+                        contentDescription=getString(label)
                         onChange={value,finished ->
                             prefs.edit().putInt(key,value).apply();updateBands()
                             if(finished)save(key,value)
@@ -1125,6 +1131,25 @@ class MainActivity : AppCompatActivity() {
         divider(controls)
         add(controls,couiValueRow(getString(R.string.ui_icon_design)) { navigate(SettingsScreen.ICONS) })
         add(body,card(controls))
+        val supportsLiquid=android.os.Build.VERSION.SDK_INT>=33
+        val materials=buildList {
+            if(supportsLiquid)add(AutoIconStyle.LIQUID to getString(R.string.ui_coui_liquid))
+            add(AutoIconStyle.FROSTED to getString(R.string.ui_coui_frosted))
+            add(AutoIconStyle.COLOR_ONLY to getString(R.string.ui_mode_color))
+        }
+        val effects=column()
+        add(effects,autoChoice(AutoIconStyle.MATERIAL,materials),top=8)
+        val radius=slider(getString(R.string.ui_blur_radius),AutoIconStyle.BLUR_RADIUS,0,50,"",restore=true)
+        val refraction=slider(getString(R.string.ui_liquid_distortion),AutoIconStyle.REFRACTION,0,400,"%",restore=true)
+        fun updateEffects(){
+            radius.visibility=if(number(AutoIconStyle.MATERIAL)!=AutoIconStyle.COLOR_ONLY)View.VISIBLE else View.GONE
+            refraction.visibility=if(supportsLiquid && number(AutoIconStyle.MATERIAL)==AutoIconStyle.LIQUID)View.VISIBLE else View.GONE
+        }
+        add(effects,radius)
+        add(effects,refraction)
+        updateEffects()
+        refreshers.add(::updateEffects)
+        add(body,card(effects),top=12)
     }
 
     private fun buildCouiIconStudio(body: LinearLayout) {
@@ -1883,9 +1908,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun folderSection(body:LinearLayout){
+        val automatic=number(AutoIconStyle.ENGINE)==1
+        fun allowed()=if(automatic)master() else blur()
         section(body,getString(R.string.ui_folders),"",SettingsProvider.KEY_FOLDER_BLUR_ENABLED,folderExpanded,
-            {folderExpanded=it},::blur,{blur() && bool(SettingsProvider.KEY_FOLDER_BLUR_ENABLED)}) {content ->
-            ownGlassControls(content,FolderSettingsKeys,getString(R.string.ui_folder_mode_hint),true,::folderOwn)
+            {folderExpanded=it},::allowed,{allowed() && bool(SettingsProvider.KEY_FOLDER_BLUR_ENABLED)}) {content ->
+            if(automatic){
+                val choices=listOf(
+                    false to ModeChoiceCard(this,getString(R.string.ui_auto_folder_clear),getString(R.string.ui_dock_auto_appearance_hint)),
+                    true to ModeChoiceCard(this,getString(R.string.ui_auto_folder_tinted),getString(R.string.ui_auto_folder_tinted_hint))
+                )
+                fun update(){choices.forEach { (value,card) -> card.chosen=bool(SettingsProvider.KEY_AUTO_FOLDER_TINT)==value }}
+                for((value,card) in choices){
+                    card.setOnClickListener { haptic(it);save(SettingsProvider.KEY_AUTO_FOLDER_TINT,value);update() }
+                    add(content,card,bottom=8)
+                }
+                update()
+                refreshers.add(::update)
+            }else{
+                ownGlassControls(content,FolderSettingsKeys,getString(R.string.ui_folder_mode_hint),true,::folderOwn)
+            }
         }
     }
 
@@ -2320,7 +2361,8 @@ class MainActivity : AppCompatActivity() {
             SettingsProvider.KEY_BG_OPACITY, SettingsProvider.KEY_DRAWER_BLUR_ENABLED,
             SettingsProvider.KEY_FOLDER_BLUR_ENABLED, SettingsProvider.KEY_LIVE_FPS, SettingsProvider.KEY_SWIPE_FPS,
             SettingsProvider.KEY_BLUR_SATURATION,SettingsProvider.KEY_BLUR_VIBRANCY,SettingsProvider.KEY_BLUR_LIGHTENING)
-        SettingsProvider.KEY_FOLDER_BLUR_ENABLED -> listOf(key,FolderSettingsKeys.OWN)+FolderSettingsKeys.keys
+        SettingsProvider.KEY_FOLDER_BLUR_ENABLED -> listOf(key,SettingsProvider.KEY_AUTO_FOLDER_TINT,FolderSettingsKeys.OWN)+FolderSettingsKeys.keys
+        com.cosmod.launcherglass.util.LogoColor.ENABLED -> listOf(key)+com.cosmod.launcherglass.util.LogoColor.controls
         SettingsProvider.KEY_DOCK_ENABLED -> listOf(key,SettingsProvider.KEY_DOCK_AUTO_LENGTH,SettingsProvider.KEY_DOCK_SIDE_PADDING,
             SettingsProvider.KEY_DOCK_VERTICAL_PADDING,SettingsProvider.KEY_DOCK_RADIUS,
             SettingsProvider.KEY_DOCK_AUTO_APPEARANCE,DockSettingsKeys.OWN)+DockSettingsKeys.keys
@@ -2756,6 +2798,32 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnShowListener {dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(color(M.attr.colorError))}
         dialog.show()
     }
+    private fun developerLogoColor(parent: LinearLayout) {
+        val logo = com.cosmod.launcherglass.util.LogoColor
+        val controls = column()
+        val labels = listOf(R.string.ui_auto_icons_hue,R.string.ui_auto_icons_saturation,R.string.ui_blur_brightness)
+        val bands = mutableListOf<ColorBand>()
+        fun update(){
+            controls.visibility=if(bool(logo.ENABLED))View.VISIBLE else View.GONE
+            bands.forEach {it.setColor(number(logo.HUE),number(logo.SATURATION),number(logo.BRIGHTNESS))}
+        }
+        for((component,key) in logo.controls.withIndex()){
+            val band=ColorBand(this,component,compact=true).apply {
+                contentDescription=getString(labels[component])
+                onChange={value,finished ->
+                    if(finished)save(key,value) else prefs.edit().putInt(key,value).apply()
+                    update()
+                }
+            }
+            bands.add(band)
+            add(controls,band)
+        }
+        add(parent,switchRow(getString(R.string.ui_developer_logo_color),logo.ENABLED))
+        add(parent,controls)
+        update()
+        refreshers.add(::update)
+    }
+
     private fun buildDeveloperSettings(body:LinearLayout){
         val developer=column()
         add(developer,switchRow(getString(R.string.ui_developer_mode),SettingsProvider.KEY_DEVELOPER_MODE))
@@ -2796,6 +2864,7 @@ class MainActivity : AppCompatActivity() {
             if (useCoui) divider(controls)
             add(controls, slider(getString(R.string.ui_dock_blur_height), SettingsProvider.KEY_DOCK_BLUR_HEIGHT, 50, 200, "%"))
         }
+        group { controls -> developerLogoColor(controls) }
         group(R.string.ui_developer_diagnostics) { controls ->
             add(controls, switchRow(getString(R.string.ui_module_logging), SettingsProvider.KEY_MODULE_LOGGING,
                 getString(R.string.ui_module_logging_hint)))

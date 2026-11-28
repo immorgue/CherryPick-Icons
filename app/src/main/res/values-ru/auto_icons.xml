@@ -23,5 +23,9 @@
     <string name="ui_auto_icons_dark_hint">Глубокое тёмное стекло, цвет Flux применяется к символу.</string>
     <string name="ui_auto_icons_clear_hint">Нейтральное прозрачное стекло с отдельным балансом для светлого и тёмного вида.</string>
     <string name="ui_auto_icons_tinted_hint">Light красит фон. Dark красит символ поверх тёмного фона.</string>
+    <string name="ui_auto_folder_clear">Прозрачные</string>
+    <string name="ui_auto_folder_tinted">В цвет иконок</string>
+    <string name="ui_auto_folder_tinted_hint">Использует текущий цвет и материал иконок.</string>
+    <string name="ui_developer_logo_color">Свой цвет логотипа</string>
     <string name="ui_auto_icons_theme_hint">Auto выбирает светлый или тёмный вид по обоям. Настройки «Своё» сохраняются отдельно.</string>
 </resources>

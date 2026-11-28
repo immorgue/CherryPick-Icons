@@ -144,7 +144,8 @@ internal object FolderMaterialHook {
                 native != null && !localDraw && sx == sy &&
                     (view === it || view.javaClass.name.endsWith(".FolderRoundImageView"))
             }
-            if(!SurfaceMaterial.draw(canvas,bounds,view,this,long?.materialRadius ?: radius,if(cachedMask==null)path.takeUnless {it.isEmpty}else null,alpha=opacity,style=FolderSettings.style(),nativeShape=if(path.isEmpty)fallback else null,nativeMask=cachedMask,pathFingerprint=pathFingerprint,
+            val style=if(shortcut(source.get()))FolderSettings.style() else FolderSettings.regularStyle()
+            if(!SurfaceMaterial.draw(canvas,bounds,view,this,long?.materialRadius ?: radius,if(cachedMask==null)path.takeUnless {it.isEmpty}else null,alpha=opacity,style=style,nativeShape=if(path.isEmpty)fallback else null,nativeMask=cachedMask,pathFingerprint=pathFingerprint,
                     local=local,fallback=fallback,folderPreviewSource=previewSource,folderPreviewSpan=sx)){
                 val saved=canvas.save()
                 val previous=fallback?.bounds?.let(::Rect)
@@ -290,8 +291,9 @@ internal object FolderMaterialHook {
                         NativeFolderPath.create(view,it,RectF(bounds),radius,sx,sy)
                     }
                     val fingerprint=SurfaceMaterial.descriptor("nativeClip",sx,sy,material.fallback?.javaClass?.name,long?.template)
+                    val style=if(shortcut(material.source.get()))FolderSettings.style() else FolderSettings.regularStyle()
                     if(SurfaceMaterial.draw(canvas,bounds,view,material,long?.materialRadius ?: radius,path.takeUnless {it.isEmpty},alpha=material.alpha,
-                        style=FolderSettings.style(),nativeShape=if(path.isEmpty)material.fallback else null,pathFingerprint=fingerprint,fallback=material.fallback)){
+                        style=style,nativeShape=if(path.isEmpty)material.fallback else null,pathFingerprint=fingerprint,fallback=material.fallback)){
                         if(converted.put(param.thisObject,true)==null)GlassLogger.i("FolderMaterial","Native hover/resize material: bounds=$bounds, radius=$radius")
                     }else{
                         val fallback=material.fallback ?: return

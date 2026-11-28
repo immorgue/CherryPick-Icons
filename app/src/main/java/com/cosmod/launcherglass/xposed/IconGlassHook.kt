@@ -419,7 +419,7 @@ object IconGlassHook {
                 val output=Bitmap.createBitmap(mono.width,mono.height,Bitmap.Config.ARGB_8888)
                 val paint=Paint(foreground ?: Paint()).apply {
                     alpha=255
-                    if(palette.usesThemeColors || palette.whiteGlyph)colorFilter=palette.filter
+                    if(palette.colorsLogo)colorFilter=palette.filter
                 }
                 Canvas(output).drawBitmap(WallpaperHelper.forCanvas(mono,Canvas(output)),0f,0f,paint)
                 return ProcessedIcon(output,WallpaperHelper.forCanvas(mask,Canvas(output)),if(palette.usesThemeColors)palette.background else bg?.color ?: Color.TRANSPARENT)
