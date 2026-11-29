@@ -41,7 +41,7 @@ internal open class ScopedGlassSettings(private val keys:ScopedSettingsKeys,priv
         val finish=PrefsHelper.glassFinish
         resolved?.takeIf {it.base===style && it.palette==palette && it.tone==tone && it.finish==finish}?.let {return it.style}
         return geometry(style.copy(plateColor=PrefsHelper.plateColor(tone,saturation),
-            filter=PrefsHelper.backdropFilter(processing.vibrancy,palette,useAutoPreset=folder),
+            filter=PrefsHelper.backdropFilter(processing.vibrancy,palette,useAutoPreset=folder,useIconClearBrightness=false),
             finish=finish.copy(transparency=processing.transparency))).also {
                 resolved=Resolved(style,palette,tone,finish,it)
             }
@@ -117,35 +117,43 @@ internal object TransparentGlass {
 
 internal object FolderSettings:ScopedGlassSettings(FolderSettingsKeys,true) {
     @Volatile private var automatic = false
-    @Volatile private var matchIcons = false
+    @Volatile private var transparent = false
     @Volatile var transparentProcessing = TransparentGlass.processing
         private set
     @Volatile private var transparentStyle = TransparentGlass.folderStyle
-    val needsTransparentBackdrop get() = automatic && !matchIcons
+    val needsTransparentBackdrop get() = transparent
 
     fun updateFolder(bundle: Bundle): Boolean {
         val nextAutomatic = PrefsHelper.iconPalette.autoLook >= 0
-        val nextMatch = nextAutomatic && bundle.getBoolean(SettingsProvider.KEY_AUTO_FOLDER_TINT)
-        val nextProcessing=if(nextAutomatic && !nextMatch)TransparentGlass.processing.copy(
-            radius=if(!PrefsHelper.colorOnly && AutoIconStyle.enabled(bundle,AutoIconStyle.BACKGROUND))
-                AutoIconStyle.blurRadius(bundle) else 0,
+        val nextTransparent = if (nextAutomatic) !bundle.getBoolean(SettingsProvider.KEY_AUTO_FOLDER_TINT)
+            else bundle.getBoolean(SettingsProvider.KEY_CUSTOM_FOLDER_TRANSPARENT)
+        val radius = when {
+            !nextTransparent || PrefsHelper.colorOnly -> 0
+            nextAutomatic -> if(AutoIconStyle.enabled(bundle,AutoIconStyle.BACKGROUND)) AutoIconStyle.blurRadius(bundle) else 0
+            bundle.getBoolean(SettingsProvider.KEY_BLUR_ENABLED,SettingsDefaults.boolean(SettingsProvider.KEY_BLUR_ENABLED)) &&
+                bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,SettingsDefaults.boolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED)) ->
+                bundle.getInt(SettingsProvider.KEY_BLUR_RADIUS,SettingsDefaults.integer(SettingsProvider.KEY_BLUR_RADIUS)).coerceIn(0,50)
+            else -> 0
+        }
+        val nextProcessing=if(nextTransparent)TransparentGlass.processing.copy(
+            radius=radius,
             liquid=PrefsHelper.liquidGlass
         )else TransparentGlass.processing
-        val changed = automatic != nextAutomatic || matchIcons != nextMatch || transparentProcessing!=nextProcessing
+        val changed = automatic != nextAutomatic || transparent != nextTransparent || transparentProcessing!=nextProcessing
         if(transparentProcessing!=nextProcessing){
             transparentStyle=TransparentGlass.folderStyle.copy(radius=nextProcessing.radius)
             transparentProcessing=nextProcessing
         }
         automatic = nextAutomatic
-        matchIcons = nextMatch
+        transparent = nextTransparent
         val scopedChanged = update(bundle)
         return changed || scopedChanged
     }
 
     fun regularStyle(): GlassStyle = when {
-        !automatic -> style()
-        matchIcons -> GlassStyle.icons().copy(folder=true,folderBackdrop=FolderBackdrop.ICON)
-        else -> transparentStyle
+        transparent -> transparentStyle
+        automatic -> GlassStyle.icons().copy(folder=true,folderBackdrop=FolderBackdrop.ICON)
+        else -> style()
     }
 
     fun processingFor(style: GlassStyle): Processing? = when(style.folderBackdrop){

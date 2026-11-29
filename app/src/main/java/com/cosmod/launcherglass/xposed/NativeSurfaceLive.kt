@@ -447,7 +447,8 @@ object NativeSurfaceLive {
             }
             synchronized(lock){refreshActive()}
             if (hasLiveFlight) LauncherWallpaperCapture.startMotionWatch()
-            else if (!LiveBlurEngine.isResumed) LauncherWallpaperCapture.stopMotionWatch()
+            else if (!LiveBlurEngine.isResumed && !LauncherWallpaperCapture.wantsDockMotion())
+                LauncherWallpaperCapture.stopMotionWatch()
         }
     }
 

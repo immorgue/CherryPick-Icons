@@ -24,7 +24,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         val field=style.cornerField
         if(field!=null){
             if(contourImage!==field){
-                    contourShader=GlassGeometry.wallpaperShader(field);contourImage=field
+                contourShader=GlassGeometry.wallpaperShader(field)
+                contourImage=field
             }
             // RG is a normal, B is geometric depth. Color-managing this data
             // changes the lens with the destination surface's color space.
@@ -73,14 +74,18 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         shader.setFloatUniform("rounding",rounding)
         shader.setFloatUniform("shapeBox",box.centerX,box.centerY,box.halfWidth,box.halfHeight)
         shader.setFloatUniform("useContour",if(style.cornerField!=null)1f else 0f)
+        shader.setFloatUniform("smoothLens",if(style.hasSmoothLens)1f else 0f)
+        shader.setFloatUniform("smoothRadius",SmoothLensContour.radius(
+            2f*minOf(width*box.halfWidth,height*box.halfHeight),rounding))
         shader.setFloatUniform("contourSize",(style.cornerField?.width ?: width).toFloat(),(style.cornerField?.height ?: height).toFloat())
         val kyant=style.kyant
-        shader.setFloatUniform("kyantBand",kyant?.band(edge) ?: 0f)
-        shader.setFloatUniform("kyantAmount",kyant?.amount(edge) ?: 0f)
+        shader.setFloatUniform("kyantBand",kyant?.band(edge,style.widgetRefraction) ?: 0f)
+        shader.setFloatUniform("kyantAmount",kyant?.amount(edge,style.widgetRefraction) ?: 0f)
         shader.setFloatUniform("kyantLight",kyant?.light ?: 0f)
         shader.setFloatUniform("kyantDispersion",kyant?.dispersionFactor ?: 0f)
         shader.setFloatUniform("kyantVibrancy",kyant?.vibrancyFactor ?: 1f)
         shader.setFloatUniform("kyantDepth",if(depthEffect)1f else 0f)
+        shader.setFloatUniform("widgetRefraction", if (style.widgetRefraction) 1f else 0f)
     }
     private fun colors(filter:ColorMatrixColorFilter?){
         val matrix=colorMatrix.get()!!
@@ -132,6 +137,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             uniform shader mask;
             uniform shader contour;
             uniform float useContour;
+            uniform float smoothLens;
+            uniform float smoothRadius;
             uniform float2 contourSize;
             uniform float2 size;
             uniform float rounding;
@@ -142,6 +149,7 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             uniform float kyantDispersion;
             uniform float kyantVibrancy;
             uniform float kyantDepth;
+            uniform float widgetRefraction;
             uniform float4 rowR;
             uniform float4 rowG;
             uniform float4 rowB;
@@ -163,6 +171,16 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                 }
                 float2 halfBox=size*shapeBox.zw;
                 float2 center=xy-size*shapeBox.xy;
+                if(smoothLens>.5){
+                    float2 q=abs(center)-halfBox+smoothRadius;
+                    float2 p=max(q,0.0);
+                    float2 g=p*p;
+                    float axis=smoothstep(-1.0,1.0,q.x-q.y);
+                    float blend=smoothstep(0.0,max(1.0,smoothRadius*.12),length(p));
+                    float2 normal=mix(float2(axis,1.0-axis),g/max(length(g),.0001),blend);
+                    float d=pow(dot(g,p),1.0/3.0)+min(max(q.x,q.y),0.0)-smoothRadius;
+                    return float3(sign(center)*normal,d);
+                }
                 float r=2.0*min(halfBox.x,halfBox.y)*clamp(rounding,0.0,.5);
                 float2 q=abs(center)-halfBox+r;
                 float2 outside=max(q,float2(0.0));
@@ -174,6 +192,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             }
             float2 lensOffset(float2 xy,float3 edge) {
                 float t=clamp(1.0+edge.z/max(kyantBand,.5),0.0,1.0);
+                if(widgetRefraction>.5)
+                    return -edge.xy*kyantAmount*t*t*(3.0-2.0*t);
                 float2 normal=edge.xy;
                 if(kyantDepth>.5){
                     float2 radial=xy-size*shapeBox.xy;
@@ -183,7 +203,14 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                 float positionX=clamp((xy.x/size.x-shapeBox.x)/shapeBox.z,-1.0,1.0);
                 // The top and bottom bend toward the center as well as inward.
                 normal.x+=positionX*abs(edge.y)*.8;
-                return -normal*(1.0-sqrt(max(0.0,1.0-t*t)))*kyantAmount;
+                float shift=1.0-sqrt(max(0.0,1.0-t*t));
+                if(smoothLens>.5 && t>.85){
+                    float start=sqrt(1.0-.85*.85);
+                    float u=(t-.85)/.15;
+                    float tail=1.0-u;
+                    shift=1.0+tail*tail*(-start*(1.0+2.0*u)+(.85/start)*.15*u);
+                }
+                return -normal*shift*kyantAmount;
             }
             half4 shade(half4 sampleColor,half alpha,float3 edge) {
                 if(abs(kyantVibrancy-1.0)>.01){
@@ -201,6 +228,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             }
             float2 kyantDispersionOffset(float3 edge) {
                 float t=clamp(1.0+edge.z/max(kyantBand,.5),0.0,1.0);
+                if(widgetRefraction>.5)
+                    return edge.xy*t*t*(3.0-2.0*t)*kyantAmount*.035*kyantDispersion;
                 return edge.xy*t*t*min(kyantAmount*.22,min(size.x,size.y)*.025)*kyantDispersion;
             }
             half4 dispersed(float2 q,float2 spread,float2 low,float2 high) {

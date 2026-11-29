@@ -19,12 +19,12 @@ object IconMaterialRenderer {
     private data class Key(
         val mask: Bitmap, val contourMask:Bitmap, val glyph: Bitmap, val width: Int, val height: Int,
         val color: Int, val opacity: Int, val hideGlyph: Boolean, val blurred: Boolean,
-        val gradient: Int, val stroke: Int, val folderRim: Int, val shadow: Int, val glyphShade: Int,
-        val glyphStroke: Int, val glyphStrokeWidth: Int, val glyphStrokeBrightness: Int
+        val gradient: Int, val stroke: Int, val shadow: Int, val glyphShade: Int,
+        val glyphStroke: Int, val glyphStrokeWidth: Int, val glyphStrokeBrightness: Int, val edgeHighlight: Int
     )
 
-    private class Material(val overlay: Bitmap, val mask: BitmapShader?,val rounding:Float,val maskImage:Bitmap) {
-        val box=GlassGeometry.box(maskImage)
+    private class Material(val overlay: Bitmap, val mask: BitmapShader?,val rounding:Float,val maskImage:Bitmap,
+        val box:GlassGeometry.MaskBox) {
         var wallpaperComposite:Shader?=null
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val matrix = Matrix()
@@ -235,6 +235,7 @@ object IconMaterialRenderer {
             // coordinates from the preceding display frame.
             if(PrefsHelper.blurMode!=com.cosmod.launcherglass.ui.SettingsProvider.BLUR_MODE_LIVE)
                 IconGlassHook.invalidateActiveIcons(onlyChangedDrawerSamples=true,beforeDraw=root)
+            IconGlassHook.allowDeferredSample(root)
             root.postInvalidateOnAnimation()
         }
     }
@@ -443,7 +444,7 @@ object IconMaterialRenderer {
         val refracted=if(android.os.Build.VERSION.SDK_INT>=33 && style.kyant!=null) {
             // createShaderEffect() snapshots the shader, so every sampler can
             // share one compiled lens instead of compiling SkSL per icon.
-            LiquidGlassShader.shared()?.update(wallpaper,sampler.material.mask!!,source,sampler.node.width,sampler.node.height,filter,sampler.material.rounding,style,parent?.shader,sampler.material.box)
+            LiquidGlassShader.shared()?.update(wallpaper,sampler.material.mask!!,source,sampler.node.width,sampler.node.height,filter,sampler.material.rounding,style.withoutEdgeHighlight(),parent?.shader,sampler.material.box)
         }else null
         val background=refracted ?: run {
                 // Wrap a shared parent shader before applying this icon's crop.
@@ -595,7 +596,8 @@ object IconMaterialRenderer {
         // Mini folder previews retain blur/tint, but do not run a separate
         // refraction shader for each tiny tile. The same policy applies to
         // GPU samplers, CPU fallback and transition recordings.
-        val style=if(style.liquid && !MiniIconRefresh.refraction(style.liquid,binding?.mini==true,PrefsHelper.optimizeMiniIcons))style.copy(liquid=false,kyant=null)else style
+        val style=if(style.liquid && !MiniIconRefresh.refraction(style.liquid,binding?.mini==true,PrefsHelper.optimizeMiniIcons))
+            style.copy(liquid=false,kyant=null)else style
         // Frosted radius 0 needs no wallpaper sample. Liquid keeps its sharp
         // backdrop for refraction even when its blur radius is zero.
         val clear = clearGlass(style)
@@ -605,13 +607,12 @@ object IconMaterialRenderer {
         val key = Key(mask, contourMask, glyph, width, height, color, tintAlpha, hideGlyph, blurred,
             if(volume)PrefsHelper.gradientOpacity else 0,
             if (!hideGlyph && PrefsHelper.iconStroke) PrefsHelper.strokeOpacity else 0,
-            if(style.folderBackdrop==FolderBackdrop.TRANSPARENT && volume)
-                maxOf(42,if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0) else 0,
             if (PrefsHelper.glyphShadow) PrefsHelper.shadowOpacity else 0,
             PrefsHelper.glyphBottomShade,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeOpacity else 0,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeWidth else 0,
-            if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeBrightness else 0)
+            if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeBrightness else 0,
+            style.kyant?.highlight ?: 0)
         if(!PrefsHelper.gpuEffects && canvas.isHardwareAccelerated){
             // Identical icons can occupy different wallpaper regions and need independent FPS clocks.
             val frameKey=CpuFrameKey(key,binding?.let {CpuFrameOwner(it.view,it.drawable)},
@@ -667,11 +668,12 @@ object IconMaterialRenderer {
                 }
             }
             buildOverlay(target, Rect(0, 0, width, height), blurred)
-            if(key.folderRim>0){
-                val rim=GlassGeometry.rim(contourMask,edgeOnly=true,opacity=key.folderRim)
+            if(key.edgeHighlight>0){
+                val rim=GlassGeometry.rim(contourMask,edgeOnly=true,opacity=key.edgeHighlight,optical=true)
                 target.drawBitmap(rim,null,Rect(0,0,width,height),outputPaint)
             }
-            material = Material(overlay,maskShader,GlassGeometry.rounding(mask),mask)
+            // Grid clusters use a rectangular coverage mask beneath the native clip.
+            material = Material(overlay,maskShader,GlassGeometry.rounding(contourMask),mask,GlassGeometry.box(contourMask))
             cache.put(key, material)
             builds++
         }
@@ -752,10 +754,10 @@ object IconMaterialRenderer {
                     // preceding crop, causing visible steps even at 60 FPS.
                     if(changed && (NativeSurfaceLive.isSampling || !hardware || material.paint.shader==null || material.appliedStyle!=style || material.appliedHardware!=hardware || material.clock.remainingNs(nowNs,fps)==0L)){
                     val refracted=if(style.kyant!=null && !canvas.isHardwareAccelerated){
-                        CpuLiquidGlass.shader(wallpaper,mask,width,height,source,material.rounding,style)
+                        CpuLiquidGlass.shader(wallpaper,mask,width,height,source,material.rounding,style.withoutEdgeHighlight(),material.box)
                     }else if(android.os.Build.VERSION.SDK_INT>=33 && style.kyant!=null && canvas.isHardwareAccelerated){
                         val lens=material.liquid ?: LiquidGlassShader.create().also {material.liquid=it}
-                        lens?.update(wallpaper,material.mask!!,source,width,height,style.filter,material.rounding,style,box=material.box)
+                        lens?.update(wallpaper,material.mask!!,source,width,height,style.filter,material.rounding,style.withoutEdgeHighlight(),box=material.box)
                     }else null
                     if(refracted!=null){
                         material.paint.shader=refracted
@@ -1075,7 +1077,7 @@ object IconMaterialRenderer {
         val effectKey=listOf<Any?>(material,w,h,margin,style,liquid)
         if(lift.effectKey!=effectKey){
             val lensEffect=if(liquid)LiquidGlassShader.lifted()?.let {
-                RenderEffect.createRuntimeShaderEffect(it.updateLifted(material.mask!!,w,h,margin.toFloat(),wrapperW,wrapperH,style.filter,material.rounding,style,material.box),"backdrop")
+                RenderEffect.createRuntimeShaderEffect(it.updateLifted(material.mask!!,w,h,margin.toFloat(),wrapperW,wrapperH,style.filter,material.rounding,style.withoutEdgeHighlight(),material.box),"backdrop")
             } else null
             val effect=lensEffect ?: run {
                 val image=material.maskImage

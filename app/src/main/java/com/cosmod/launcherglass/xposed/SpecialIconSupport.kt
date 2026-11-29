@@ -18,7 +18,7 @@ internal object SpecialIconSupport {
     private val contextualRender=WeakHashMap<Drawable,(Drawable,Canvas)->Boolean>()
     private val methods=HashSet<Method>()
     private val failures=HashSet<String>()
-    private val components=WeakHashMap<Any,String>()
+    private val components=java.util.Collections.synchronizedMap(WeakHashMap<Any,String>())
     private val viewLogs=HashSet<String>()
     private var plate:Bitmap?=null
     fun packageOf(drawable:Drawable)=packages[drawable]
@@ -38,16 +38,21 @@ internal object SpecialIconSupport {
         else -> null
     }
     fun rememberMask(mask:Bitmap){plate=mask}
-    private fun component(item:Any):String {
+    fun appPackage(item:Any):String {
         components[item]?.let {return it}
-        val pkg=(NativeIconAccess.call(item,"getTargetComponent") as? ComponentName)?.packageName ?: ""
+        val target=runCatching {
+            (NativeIconAccess.call(item,"getTargetComponent") as? ComponentName)
+                ?: (NativeIconAccess.field(item,"componentName") as? ComponentName)
+                ?: (NativeIconAccess.call(item,"getIntent") as? android.content.Intent)?.component
+        }.getOrNull()
+        val pkg=target?.packageName.orEmpty()
         // A workspace item can be drawn before asynchronous binding fills its intent.
         if(pkg.isNotEmpty())components[item]=pkg
         return pkg
     }
     fun bind(view:View,isRecording:()->Boolean,render:(Drawable,Canvas)->Boolean){
         val tag=view.tag ?: return
-        val pkg=component(tag)
+        val pkg=appPackage(tag)
         if(view.width>view.height && viewLogs.add("${tag.javaClass.name}:$pkg:${view.width}x${view.height}")) {
             val icon=NativeIconAccess.call(view,"getIcon") as? Drawable
             val fancy=NativeIconAccess.call(view,"getOriginFancyDrawable") as? Drawable
@@ -67,7 +72,7 @@ internal object SpecialIconSupport {
         // A stacked group may inherit its first child's tag. Its native animator
         // must continue drawing individual children, including previous/current lists.
         if(isContainer(drawable)) {packages.remove(drawable);return false}
-        val pkg=component(item)
+        val pkg=appPackage(item)
         if(pkg !in clocks && pkg !in calendars && pkg!="com.geteit.andwobble")return false
         if(packages[drawable]==pkg)return true
         packages[drawable]=pkg

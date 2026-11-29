@@ -13,6 +13,7 @@ object AutoIconStyle {
     const val BLUR_RADIUS = "auto_icons_blur_radius"
     const val REFRACTION = "auto_icons_refraction"
     const val EDGE_WIDTH = "auto_icons_edge_width"
+    const val EDGE_HIGHLIGHT = "auto_icons_edge_highlight"
     const val BLUR_LIGHTENING = "auto_icons_blur_lightening"
     const val BACKGROUND = "auto_icons_background_blur"
     const val BLUR = "auto_icons_blur_enabled"
@@ -29,9 +30,11 @@ object AutoIconStyle {
     const val COLOR_ONLY = 2
     const val DEFAULT_ENGINE = 1
     const val DEFAULT_LOOK = TINTED
+    internal const val DEFAULT_EDGE_HIGHLIGHT = 24
     val defaults = mapOf(ENGINE to DEFAULT_ENGINE, LOOK to DEFAULT_LOOK, THEME to 0, SOURCE to 0,
         HUE to 220, SATURATION to 55, BRIGHTNESS to 86, MATERIAL to LIQUID,
-        BLUR_RADIUS to 10, REFRACTION to 350, EDGE_WIDTH to 55, BLUR_LIGHTENING to 50)
+        BLUR_RADIUS to 10, REFRACTION to 350, EDGE_WIDTH to 55, EDGE_HIGHLIGHT to DEFAULT_EDGE_HIGHLIGHT,
+        BLUR_LIGHTENING to 50)
     val switches = mapOf(BACKGROUND to true, BLUR to true, TONE to true, LOCATIONS to true,
         DRAWER to true, FOLDER_ICONS to true)
     fun range(key: String): IntRange = when (key) {
@@ -41,6 +44,7 @@ object AutoIconStyle {
         HUE -> 0..360
         SATURATION, BRIGHTNESS, EDGE_WIDTH, BLUR_LIGHTENING -> 0..100
         BLUR_RADIUS -> 0..50
+        EDGE_HIGHLIGHT -> 0..300
         REFRACTION -> 0..450
         else -> error("Unknown automatic appearance setting: $key")
     }

@@ -55,6 +55,9 @@ class HookEntry {
                 try {Oxygen16IconSupport.configure(appCtx)}
                 catch(t:Throwable){GlassLogger.e("Compat","Split Flux setup failed; generic icon hooks kept",t)}
                 PrefsHelper.init(appCtx)
+                runCatching {
+                    com.cosmod.launcherglass.util.LauncherIconPreview.listen(appCtx, IconGlassHook::editorPreview)
+                }
                 WallpaperProfileClient.sync(appCtx)
                 try {
                     val wallpaperHandler = android.os.Handler(android.os.Looper.getMainLooper())

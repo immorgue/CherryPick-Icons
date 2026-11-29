@@ -35,8 +35,6 @@ internal object ParentBackdrop {
     fun clear(){plates.clear();observed.clear();revision++;failed=false}
     fun record(view:View,identity:Drawable,bounds:RectF,mask:Bitmap,radius:Float,style:GlassStyle,decorate:Boolean) {
         if(style.colorOnly)return
-        val style=if(style.exactLensRadius && style.kyant!=null && radius>0f)
-            style.copy(cornerField=GlassGeometry.contourField(mask))else style
         // Expanded folder backgrounds are siblings of the icon content. Bind
         // their material to the folder scope, retaining the background's own
         // coordinate system rather than treating the folder as its canvas.
@@ -54,6 +52,8 @@ internal object ParentBackdrop {
                 !it.endsWith(".GridRecyclerView") && !it.endsWith(".ShortcutContainer") &&
                     !it.endsWith(".FolderIcon") && !it.endsWith(".FolderRoundImageView") &&
                     !it.endsWith(".OplusFolder") && !it.endsWith(".Folder")})return
+        val style=if(style.exactLensRadius && style.kyant!=null && radius>0f)
+            style.copy(cornerField=GlassGeometry.contourField(mask))else style
         val entries=plates.getOrPut(scope){WeakHashMap()}
         val old=entries[identity]
         if(old!=null && old.bounds==bounds && old.mask===mask && old.radius==radius && old.style==style && old.decorate==decorate)return
@@ -102,7 +102,8 @@ internal object ParentBackdrop {
         val white=LinearGradient(0f,0f,1f,0f,Color.WHITE,Color.WHITE,Shader.TileMode.CLAMP)
         val lens=if(Build.VERSION.SDK_INT>=33 && plate.style.kyant!=null && PrefsHelper.gpuEffects) {
             val renderer=plate.lens ?: LiquidGlassShader.create()?.also {plate.lens=it}
-            val rounding=if(plate.radius>.001f)
+            val rounding=if(plate.style.hasSmoothLens)GlassGeometry.rounding(plate.mask)
+                else if(plate.radius>.001f)
                 (plate.radius/minOf(plate.bounds.width(),plate.bounds.height())).coerceIn(0f,.5f)
                 else GlassGeometry.rounding(plate.mask)
             renderer?.update(image,white,source,w,h,null,rounding,plate.style,box=plate.box)

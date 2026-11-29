@@ -1,4 +1,13 @@
 <resources>
+    <string name="ui_custom_folder_transparent_hint">Прозрачное стекло с тем же радиусом размытия, что у иконок.</string>
+    <string name="ui_custom_icon_background">Цвет фона иконок</string>
+    <string name="ui_custom_icon_logo_color">Цвет логотипа</string>
+    <string name="ui_custom_background_brightness">Яркость фона</string>
+    <string name="ui_custom_logo_brightness">Яркость логотипа</string>
+    <string name="ui_widget_match_icon_opacity">Непрозрачность фона как у иконок</string>
+    <string name="ui_widget_match_icon_opacity_hint">Фон виджетов использует непрозрачность стекла иконок. Прозрачность фото настраивается отдельно.</string>
+    <string name="ui_widget_own_kyant">Свои настройки стекла Kyant</string>
+    <string name="ui_widget_own_kyant_hint">В режиме Liquid Glass виджеты берут настройки иконок. Включите, чтобы настроить стекло виджетов отдельно.</string>
     <string name="ui_auto_launcher_unavailable">Настройки CherryPick недоступны. Открой CherryPick и попробуй снова.</string>
     <string name="ui_auto_launcher_open_failed">Не удалось открыть оформление. Попробуй ещё раз.</string>
     <string name="ui_auto_launcher_customize">Оформление</string>

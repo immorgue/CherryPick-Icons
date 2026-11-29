@@ -194,12 +194,25 @@ object LauncherWallpaperCapture {
         override fun run() {
             if (motionFactory == null) return
             val now = SystemClock.uptimeMillis()
-            if ((PrefsHelper.idlePause && motionState.isSettled(now)) ||
+            if ((!wantsSharedMotion() && !wantsDockMotion()) ||
+                (PrefsHelper.idlePause && !LiveBlurEngine.isDockFlightActive && motionState.isSettled(now)) ||
                 (now - watchStartedMs > 2500L && lastFrameMs < watchStartedMs)) {
                 stopMotionWatch()
             } else main.postDelayed(this, 100L)
         }
     }
+
+    private fun wantsSharedMotion(): Boolean = PrefsHelper.enabled && PrefsHelper.backdropEnabled &&
+        PrefsHelper.blurMode == SettingsProvider.BLUR_MODE_LIVE &&
+        (!LiveBlurEngine.isWorkspaceBlurSuspended || PrefsHelper.drawerBlurEnabled) &&
+        ((LiveBlurEngine.isResumed && !LiveBlurEngine.isAppLaunchInProgress) ||
+            com.cosmod.launcherglass.xposed.NativeSurfaceLive.active)
+
+    internal fun canSampleShared(): Boolean = wantsSharedMotion() && !LiveBlurEngine.freezeAnimationWallpaper
+
+    internal fun wantsDockMotion(): Boolean = PrefsHelper.backdropEnabled &&
+        com.cosmod.launcherglass.xposed.DockMaterial.liveBlurEnabled() && !LiveBlurEngine.isWorkspaceBlurSuspended &&
+        ((LiveBlurEngine.isResumed && !LiveBlurEngine.isAppLaunchInProgress) || LiveBlurEngine.isDockFlightActive)
 
     fun setWindow(view: View) {
         if(window?.get()!==view || focusListener==null) {
@@ -262,11 +275,7 @@ object LauncherWallpaperCapture {
         }
         val context = WallpaperHelper.appContext ?: return
         if (!canCapture) return
-        if (!PrefsHelper.enabled || !PrefsHelper.backdropEnabled ||
-            (!LiveBlurEngine.isResumed && !com.cosmod.launcherglass.xposed.NativeSurfaceLive.active) ||
-            (LiveBlurEngine.isAppLaunchInProgress && !com.cosmod.launcherglass.xposed.NativeSurfaceLive.active) ||
-            (LiveBlurEngine.isWorkspaceBlurSuspended && !PrefsHelper.drawerBlurEnabled) ||
-            PrefsHelper.blurMode != SettingsProvider.BLUR_MODE_LIVE) return
+        if (!wantsSharedMotion() && !wantsDockMotion()) return
         val now = SystemClock.uptimeMillis()
         // A static wallpaper needs no frame subscription. During fingerprint
         // unlock the native capture includes lock-screen dimming and zoom.
@@ -301,9 +310,11 @@ object LauncherWallpaperCapture {
                     api.frameMethod -> {
                         val frame = args?.firstOrNull { it is Bitmap } as? Bitmap
                         val time = SystemClock.uptimeMillis()
-                        val interval = 1000L / PrefsHelper.liveFps.coerceIn(1, 30)
-                        if (canCapture && !LiveBlurEngine.freezeAnimationWallpaper && epoch == motionEpoch && frame != null && !frame.isRecycled &&
-                            time - lastFrameMs >= interval && frameBusy.compareAndSet(false, true)) {
+                        val sharedFps = if (canSampleShared()) PrefsHelper.liveFps.coerceIn(1, 30) else 0
+                        val dockFps = if (wantsDockMotion()) PrefsHelper.dockBlurFps else 0
+                        val fps = maxOf(sharedFps, dockFps)
+                        if (fps > 0 && canCapture && epoch == motionEpoch && frame != null && !frame.isRecycled &&
+                            time - lastFrameMs >= 1000L / fps && frameBusy.compareAndSet(false, true)) {
                             if(lastFrameMs==0L)GlassLogger.i("WallpaperCapture","First motion frame received in ${time-watchStartedMs}ms")
                             lastFrameMs = time
                             try {
@@ -315,7 +326,8 @@ object LauncherWallpaperCapture {
                                         frameBusy.set(false)
                                         if (epoch == motionEpoch && motionFactory != null) {
                                             motionState.observe(signature, SystemClock.uptimeMillis())
-                                            if (PrefsHelper.idlePause && motionState.isSettled(SystemClock.uptimeMillis())) {
+                                            if (PrefsHelper.idlePause && !LiveBlurEngine.isDockFlightActive &&
+                                                motionState.isSettled(SystemClock.uptimeMillis())) {
                                                 stopMotionWatch()
                                             }
                                         }

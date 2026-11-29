@@ -8,13 +8,26 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import com.cosmod.launcherglass.util.AutoIconStyle
+import com.cosmod.launcherglass.util.CustomIconTone
+import com.cosmod.launcherglass.util.IconLogoOverrides
+import com.cosmod.launcherglass.util.LauncherIconPreview
 
 class SettingsProvider : ContentProvider() {
 
     private lateinit var prefs: SharedPreferences
     private var desktopRequestAt=0L
+    private val iconPreviewLock = Any()
+    private var iconPreviewRequest: LauncherIconPreview.Request? = null
+    private var iconPreviewResult: Bundle? = null
+
+    private fun currentIconPreview() = iconPreviewRequest?.takeIf {
+        SystemClock.elapsedRealtime() - it.time < LauncherIconPreview.TIMEOUT
+    }
 
     @Synchronized private fun desktopRequest(consume:Boolean):Boolean {
         val now=android.os.SystemClock.elapsedRealtime()
@@ -34,6 +47,55 @@ class SettingsProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val bundle = Bundle()
         when (method) {
+            LauncherIconPreview.REQUEST -> {
+                enforceCaller()
+                val name = extras?.getString("package") ?: return bundle
+                if (arg?.length != 36 || !name.matches(Regex("[A-Za-z0-9_.]{1,255}"))) return bundle
+                synchronized(iconPreviewLock) {
+                    iconPreviewRequest = LauncherIconPreview.Request(arg, name, SystemClock.elapsedRealtime())
+                    iconPreviewResult = null
+                }
+                context?.contentResolver?.notifyChange(LauncherIconPreview.requestUri, null)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    synchronized(iconPreviewLock) {
+                        if (iconPreviewRequest?.token == arg) {
+                            iconPreviewRequest = null
+                            iconPreviewResult = null
+                        }
+                    }
+                }, LauncherIconPreview.TIMEOUT)
+            }
+            LauncherIconPreview.PENDING -> {
+                enforceCaller(allowLauncher = true)
+                synchronized(iconPreviewLock) {
+                    currentIconPreview()?.takeIf { iconPreviewResult == null }?.let {
+                        bundle.putString("token", it.token)
+                        bundle.putString("package", it.packageName)
+                    }
+                }
+            }
+            LauncherIconPreview.REPORT -> {
+                enforceCaller(allowLauncher = true)
+                if (extras == null || LauncherIconPreview.fromBundle(extras) == null) return bundle
+                val accepted = synchronized(iconPreviewLock) {
+                    val request = currentIconPreview()
+                    if (request == null || request.token != arg || iconPreviewResult != null) false else {
+                        iconPreviewResult = extras
+                        true
+                    }
+                }
+                if (accepted) context?.contentResolver?.notifyChange(LauncherIconPreview.responseUri, null)
+            }
+            LauncherIconPreview.RESULT -> {
+                enforceCaller()
+                synchronized(iconPreviewLock) {
+                    if (arg != null && currentIconPreview()?.token == arg && iconPreviewResult != null) {
+                        bundle.putAll(requireNotNull(iconPreviewResult))
+                        iconPreviewRequest = null
+                        iconPreviewResult = null
+                    }
+                }
+            }
             METHOD_SET_AUTO_APPEARANCE -> {
                 enforceCaller(allowLauncher=true)
                 val enabled=prefs.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1
@@ -102,6 +164,10 @@ class SettingsProvider : ContentProvider() {
                 }
             }
             METHOD_GET_ALL -> {
+                if(canAccessSettings(allowLauncher=true)){
+                    bundle.putString(IconLogoOverrides.KEY,prefs.getStringSet(IconLogoOverrides.KEY,emptySet())
+                        .orEmpty().sorted().joinToString("\n"))
+                }
                 com.cosmod.launcherglass.util.AutoIconStyle.defaults.forEach { (key, fallback) ->
                     val range = com.cosmod.launcherglass.util.AutoIconStyle.range(key)
                     bundle.putInt(key, prefs.getInt(key, fallback).coerceIn(range))
@@ -131,7 +197,7 @@ class SettingsProvider : ContentProvider() {
                     bundle.putBoolean(scope.own,prefs.getBoolean(scope.own,false))
                     for(base in scope.integers){
                         val key=scope.key(base)
-                        bundle.putInt(key,prefs.getInt(key,prefs.getInt(base,SettingsDefaults.integer(base))))
+                        bundle.putInt(key,prefs.getInt(key,SettingsDefaults.inheritedGlassInteger(prefs,scope,base)))
                     }
                     for(base in scope.booleans){
                         val key=scope.key(base)
@@ -152,6 +218,7 @@ class SettingsProvider : ContentProvider() {
                 bundle.putBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED,prefs.getBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED,true))
                 bundle.putInt(KEY_PHOTO_WIDGET_OPACITY,prefs.getInt(KEY_PHOTO_WIDGET_OPACITY,55))
                 bundle.putBoolean(KEY_DEVELOPER_MODE,prefs.getBoolean(KEY_DEVELOPER_MODE,SettingsDefaults.boolean(KEY_DEVELOPER_MODE)))
+                bundle.putBoolean(KEY_AUTO_EDGE_HIGHLIGHT,prefs.getBoolean(KEY_AUTO_EDGE_HIGHLIGHT,SettingsDefaults.boolean(KEY_AUTO_EDGE_HIGHLIGHT)))
                 bundle.putBoolean(KEY_HAZE_ENABLED,prefs.getBoolean(KEY_HAZE_ENABLED,false))
                 bundle.putInt(KEY_BLUR_TRANSPARENCY,prefs.getInt(KEY_BLUR_TRANSPARENCY,SettingsDefaults.integer(KEY_BLUR_TRANSPARENCY)).coerceIn(0,100))
                 bundle.putBoolean(KEY_SMOOTH_SWIPE_LEAD,prefs.getBoolean(KEY_SMOOTH_SWIPE_LEAD,false))
@@ -160,11 +227,18 @@ class SettingsProvider : ContentProvider() {
                 bundle.putBoolean(KEY_KYANT_CONTROL_CENTER,prefs.getBoolean(KEY_KYANT_CONTROL_CENTER,false))
                 bundle.putBoolean(KEY_DISABLE_EDGE_OPTIMIZATION,prefs.getBoolean(KEY_DISABLE_EDGE_OPTIMIZATION,SettingsDefaults.boolean(KEY_DISABLE_EDGE_OPTIMIZATION)))
                 bundle.putBoolean(KEY_OPTIMIZE_MINI_ICONS,prefs.getBoolean(KEY_OPTIMIZE_MINI_ICONS,SettingsDefaults.boolean(KEY_OPTIMIZE_MINI_ICONS)))
+                bundle.putBoolean(KEY_COLOR_ONLY_SMALL_FOLDER_ICONS,prefs.getBoolean(KEY_COLOR_ONLY_SMALL_FOLDER_ICONS,false))
+                bundle.putBoolean(KEY_OPTIMIZE_FOLDER_RENDERING,prefs.getBoolean(KEY_OPTIMIZE_FOLDER_RENDERING,false))
                 bundle.putBoolean(KEY_DOCK_ENABLED,prefs.getBoolean(KEY_DOCK_ENABLED,SettingsDefaults.boolean(KEY_DOCK_ENABLED)))
                 bundle.putBoolean(KEY_DOCK_AUTO_LENGTH,prefs.getBoolean(KEY_DOCK_AUTO_LENGTH,SettingsDefaults.boolean(KEY_DOCK_AUTO_LENGTH)))
                 bundle.putBoolean(KEY_DOCK_AUTO_APPEARANCE,
                     prefs.getBoolean(KEY_DOCK_AUTO_APPEARANCE,SettingsDefaults.boolean(KEY_DOCK_AUTO_APPEARANCE)))
                 bundle.putBoolean(KEY_AUTO_FOLDER_TINT,prefs.getBoolean(KEY_AUTO_FOLDER_TINT,false))
+                bundle.putBoolean(KEY_CUSTOM_FOLDER_TRANSPARENT,prefs.getBoolean(KEY_CUSTOM_FOLDER_TRANSPARENT,false))
+                bundle.putBoolean(KEY_WIDGET_MATCH_ICON_OPACITY,prefs.getBoolean(KEY_WIDGET_MATCH_ICON_OPACITY,false))
+                bundle.putBoolean(CustomIconTone.ENABLED,prefs.getBoolean(CustomIconTone.ENABLED,false))
+                for(key in CustomIconTone.glyphKeys + CustomIconTone.BACKDROP_BRIGHTNESS)
+                    bundle.putInt(key,prefs.getInt(key,SettingsDefaults.integer(key)))
                 val logo = com.cosmod.launcherglass.util.LogoColor
                 bundle.putBoolean(logo.ENABLED,prefs.getBoolean(logo.ENABLED,false))
                 for(key in logo.controls)bundle.putInt(key,prefs.getInt(key,SettingsDefaults.integer(key)))
@@ -204,6 +278,8 @@ class SettingsProvider : ContentProvider() {
                 bundle.putInt(KEY_LIQUID_DISTORTION,prefs.getInt(KEY_LIQUID_DISTORTION,SettingsDefaults.integer(KEY_LIQUID_DISTORTION)))
                 for(key in kyantOpticsKeys + KEY_SWIPE_FPS)bundle.putInt(key,prefs.getInt(key,SettingsDefaults.integer(key)))
                 bundle.putInt(KEY_LIVE_FPS, prefs.getInt(KEY_LIVE_FPS, SettingsDefaults.integer(KEY_LIVE_FPS)))
+                bundle.putBoolean(KEY_DOCK_LIVE_BLUR,prefs.getBoolean(KEY_DOCK_LIVE_BLUR,SettingsDefaults.boolean(KEY_DOCK_LIVE_BLUR)))
+                bundle.putInt(KEY_DOCK_BLUR_FPS,prefs.getInt(KEY_DOCK_BLUR_FPS,SettingsDefaults.integer(KEY_DOCK_BLUR_FPS)))
                 bundle.putBoolean(KEY_IDLE_PAUSE, prefs.getBoolean(KEY_IDLE_PAUSE, SettingsDefaults.boolean(KEY_IDLE_PAUSE)))
                 bundle.putInt(KEY_GLYPH_STROKE_WIDTH, prefs.getInt(KEY_GLYPH_STROKE_WIDTH, SettingsDefaults.integer(KEY_GLYPH_STROKE_WIDTH)))
                 bundle.putInt(KEY_GLYPH_STROKE_BRIGHTNESS, prefs.getInt(KEY_GLYPH_STROKE_BRIGHTNESS, SettingsDefaults.integer(KEY_GLYPH_STROKE_BRIGHTNESS)))
@@ -246,7 +322,13 @@ class SettingsProvider : ContentProvider() {
                         if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(range))
                     for(scope in ScopedSettingsKeys.all){
                         if(b.containsKey(scope.own))editor.putBoolean(scope.own,b.getBoolean(scope.own))
-                        for(base in scope.integers){val key=scope.key(base);if(b.containsKey(key))editor.putInt(key,b.getInt(key))}
+                        for(base in scope.integers){
+                            val key=scope.key(base)
+                            if(b.containsKey(key)) {
+                                val value=b.getInt(key)
+                                editor.putInt(key,if(base in kyantOpticsKeys)value.coerceIn(0,kyantMaximum(base)) else value)
+                            }
+                        }
                         for(base in scope.booleans){val key=scope.key(base);if(b.containsKey(key))editor.putBoolean(key,b.getBoolean(key))}
                     }
                     if(b.containsKey(KEY_PHOTO_WIDGET_BLUR))editor.putBoolean(KEY_PHOTO_WIDGET_BLUR,b.getBoolean(KEY_PHOTO_WIDGET_BLUR))
@@ -261,6 +343,7 @@ class SettingsProvider : ContentProvider() {
                     if(b.containsKey(KEY_FOLDER_ICONS_BLUR_ENABLED))editor.putBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED,b.getBoolean(KEY_FOLDER_ICONS_BLUR_ENABLED))
                     if(b.containsKey(KEY_PHOTO_WIDGET_OPACITY))editor.putInt(KEY_PHOTO_WIDGET_OPACITY,b.getInt(KEY_PHOTO_WIDGET_OPACITY).coerceIn(0,100))
                     if(b.containsKey(KEY_DEVELOPER_MODE))editor.putBoolean(KEY_DEVELOPER_MODE,b.getBoolean(KEY_DEVELOPER_MODE))
+                    if(b.containsKey(KEY_AUTO_EDGE_HIGHLIGHT))editor.putBoolean(KEY_AUTO_EDGE_HIGHLIGHT,b.getBoolean(KEY_AUTO_EDGE_HIGHLIGHT))
                     if(b.containsKey(KEY_HAZE_ENABLED))editor.putBoolean(KEY_HAZE_ENABLED,b.getBoolean(KEY_HAZE_ENABLED))
                     if(b.containsKey(KEY_BLUR_TRANSPARENCY))editor.putInt(KEY_BLUR_TRANSPARENCY,b.getInt(KEY_BLUR_TRANSPARENCY).coerceIn(0,100))
                     if(b.containsKey(KEY_SMOOTH_SWIPE_LEAD))editor.putBoolean(KEY_SMOOTH_SWIPE_LEAD,b.getBoolean(KEY_SMOOTH_SWIPE_LEAD))
@@ -269,10 +352,16 @@ class SettingsProvider : ContentProvider() {
                     if(b.containsKey(KEY_KYANT_CONTROL_CENTER))editor.putBoolean(KEY_KYANT_CONTROL_CENTER,b.getBoolean(KEY_KYANT_CONTROL_CENTER))
                     if(b.containsKey(KEY_DISABLE_EDGE_OPTIMIZATION))editor.putBoolean(KEY_DISABLE_EDGE_OPTIMIZATION,b.getBoolean(KEY_DISABLE_EDGE_OPTIMIZATION))
                     if(b.containsKey(KEY_OPTIMIZE_MINI_ICONS))editor.putBoolean(KEY_OPTIMIZE_MINI_ICONS,b.getBoolean(KEY_OPTIMIZE_MINI_ICONS))
+                    if(b.containsKey(KEY_COLOR_ONLY_SMALL_FOLDER_ICONS))editor.putBoolean(KEY_COLOR_ONLY_SMALL_FOLDER_ICONS,b.getBoolean(KEY_COLOR_ONLY_SMALL_FOLDER_ICONS))
+                    if(b.containsKey(KEY_OPTIMIZE_FOLDER_RENDERING))editor.putBoolean(KEY_OPTIMIZE_FOLDER_RENDERING,b.getBoolean(KEY_OPTIMIZE_FOLDER_RENDERING))
                     if(b.containsKey(KEY_DOCK_ENABLED))editor.putBoolean(KEY_DOCK_ENABLED,b.getBoolean(KEY_DOCK_ENABLED))
                     if(b.containsKey(KEY_DOCK_AUTO_LENGTH))editor.putBoolean(KEY_DOCK_AUTO_LENGTH,b.getBoolean(KEY_DOCK_AUTO_LENGTH))
                     if(b.containsKey(KEY_DOCK_AUTO_APPEARANCE))editor.putBoolean(KEY_DOCK_AUTO_APPEARANCE,b.getBoolean(KEY_DOCK_AUTO_APPEARANCE))
                     if(b.containsKey(KEY_AUTO_FOLDER_TINT))editor.putBoolean(KEY_AUTO_FOLDER_TINT,b.getBoolean(KEY_AUTO_FOLDER_TINT))
+                    for(key in listOf(KEY_CUSTOM_FOLDER_TRANSPARENT,KEY_WIDGET_MATCH_ICON_OPACITY,CustomIconTone.ENABLED))
+                        if(b.containsKey(key))editor.putBoolean(key,b.getBoolean(key))
+                    for(key in CustomIconTone.glyphKeys + CustomIconTone.BACKDROP_BRIGHTNESS)
+                        if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,if(key==CustomIconTone.HUE)360 else 100))
                     val logo = com.cosmod.launcherglass.util.LogoColor
                     if(b.containsKey(logo.ENABLED))editor.putBoolean(logo.ENABLED,b.getBoolean(logo.ENABLED))
                     for(key in logo.controls)if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,if(key==logo.HUE)360 else 100))
@@ -313,6 +402,8 @@ class SettingsProvider : ContentProvider() {
                     for(key in kyantOpticsKeys)if(b.containsKey(key))editor.putInt(key,b.getInt(key).coerceIn(0,kyantMaximum(key)))
                     if(b.containsKey(KEY_SWIPE_FPS))editor.putInt(KEY_SWIPE_FPS,b.getInt(KEY_SWIPE_FPS).coerceIn(1,120))
                     if (b.containsKey(KEY_LIVE_FPS)) editor.putInt(KEY_LIVE_FPS, b.getInt(KEY_LIVE_FPS))
+                    if(b.containsKey(KEY_DOCK_LIVE_BLUR))editor.putBoolean(KEY_DOCK_LIVE_BLUR,b.getBoolean(KEY_DOCK_LIVE_BLUR))
+                    if(b.containsKey(KEY_DOCK_BLUR_FPS))editor.putInt(KEY_DOCK_BLUR_FPS,b.getInt(KEY_DOCK_BLUR_FPS).coerceIn(1,60))
                     if (b.containsKey(KEY_IDLE_PAUSE)) editor.putBoolean(KEY_IDLE_PAUSE, b.getBoolean(KEY_IDLE_PAUSE))
                     if (b.containsKey(KEY_GLYPH_STROKE_WIDTH)) editor.putInt(KEY_GLYPH_STROKE_WIDTH, b.getInt(KEY_GLYPH_STROKE_WIDTH))
                     if (b.containsKey(KEY_GLYPH_STROKE_BRIGHTNESS)) editor.putInt(KEY_GLYPH_STROKE_BRIGHTNESS, b.getInt(KEY_GLYPH_STROKE_BRIGHTNESS))
@@ -335,11 +426,13 @@ class SettingsProvider : ContentProvider() {
         return bundle
     }
 
-    private fun enforceCaller(allowLauncher: Boolean = false) {
-        if (Binder.getCallingUid() == Process.myUid()) return
-        if (allowLauncher && callingPackage in setOf(
+    private fun canAccessSettings(allowLauncher: Boolean): Boolean =
+        Binder.getCallingUid() == Process.myUid() || (allowLauncher && callingPackage in setOf(
                 "com.android.launcher", "com.oppo.launcher", "com.oplus.launcher",
-                "com.coloros.launcher", "com.android.launcher3")) return
+                "com.coloros.launcher", "com.android.launcher3"))
+
+    private fun enforceCaller(allowLauncher: Boolean = false) {
+        if (canAccessSettings(allowLauncher)) return
         throw SecurityException("Only CherryPick can change settings; launchers may report icon appearance.")
     }
 
@@ -411,6 +504,7 @@ class SettingsProvider : ContentProvider() {
         const val KEY_BOOT_RESTART_TOAST = "boot_restart_toast"
         const val KEY_ENABLED = "enabled"
         const val KEY_DEVELOPER_MODE = "developer_mode"
+        const val KEY_AUTO_EDGE_HIGHLIGHT = "auto_edge_highlight"
         const val KEY_GPU_EFFECTS = "gpu_effects"
         const val KEY_HAZE_ENABLED = "glass_haze_enabled"
         const val KEY_BLUR_TRANSPARENCY = "experimental_blur_transparency"
@@ -424,6 +518,8 @@ class SettingsProvider : ContentProvider() {
         const val KEY_SWIPE_LEAD = "swipe_blur_lead"
         const val KEY_DISABLE_EDGE_OPTIMIZATION = "disable_edge_optimization"
         const val KEY_OPTIMIZE_MINI_ICONS = "optimize_folder_mini_icons"
+        const val KEY_COLOR_ONLY_SMALL_FOLDER_ICONS = "color_only_small_folder_icons"
+        const val KEY_OPTIMIZE_FOLDER_RENDERING = "optimize_folder_rendering"
         /** Glass dock behind the hotseat icons. Paddings and radius: % of the icon size. */
         const val KEY_DOCK_ENABLED = "dock_enabled"
         const val KEY_DOCK_SIDE_PADDING = "dock_side_padding"
@@ -435,6 +531,8 @@ class SettingsProvider : ContentProvider() {
         const val KEY_DOCK_AUTO_LENGTH = "dock_auto_length"
         const val KEY_DOCK_AUTO_APPEARANCE = "dock_auto_appearance"
         const val KEY_AUTO_FOLDER_TINT = "auto_folder_tint"
+        const val KEY_CUSTOM_FOLDER_TRANSPARENT = "custom_folder_transparent"
+        const val KEY_WIDGET_MATCH_ICON_OPACITY = "widget_match_icon_opacity"
         const val DOCK_PADDING_MAX = 150
         /** Experimental (developer mode): transparency (0..100 %) of the tint over icons that are a full picture without a plate. */
         const val KEY_ARTWORK_TRANSPARENCY = "artwork_transparency"
@@ -477,6 +575,8 @@ class SettingsProvider : ContentProvider() {
         const val KEY_KYANT_VIBRANCY = "kyant_vibrancy"
         const val KEY_SWIPE_FPS = "swipe_blur_fps"
         const val KEY_LIVE_FPS = "live_blur_fps"
+        const val KEY_DOCK_LIVE_BLUR = "dock_live_blur"
+        const val KEY_DOCK_BLUR_FPS = "dock_blur_fps"
         const val KEY_IDLE_PAUSE = "idle_pause"
         const val KEY_GLYPH_STROKE_WIDTH = "glyph_stroke_width"
         const val KEY_GLYPH_STROKE_BRIGHTNESS = "glyph_stroke_brightness"

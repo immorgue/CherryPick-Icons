@@ -1,0 +1,27 @@
+<resources>
+    <string name="ui_desktop_app_icons">App icons</string>
+    <string name="ui_desktop_app_icons_hint">Resize and position each app’s logo</string>
+    <string name="ui_app_icons_loading">Loading apps…</string>
+    <string name="ui_app_icons_empty">No launcher apps found</string>
+    <string name="ui_app_icons_unavailable">Couldn’t load apps</string>
+    <string name="ui_app_icons_edit">Edit</string>
+    <string name="ui_app_icons_search">Search apps</string>
+    <string name="ui_app_icons_clear_search">Clear search</string>
+    <string name="ui_app_icons_no_results">No matching apps</string>
+    <string name="ui_app_icons_selected_count">%1$d selected</string>
+    <string name="ui_app_icons_community_preset">Community preset</string>
+    <string name="ui_app_icons_preset_title">This preset was created by the community</string>
+    <string name="ui_app_icons_preset_message">Apply the community preset?</string>
+    <string name="ui_app_icons_preset_default_message">Apply the community preset? This restores the default logo size and position for every app.</string>
+    <string name="ui_app_icons_preset_applied">Preset applied</string>
+    <string name="ui_app_icons_apply">Apply</string>
+    <string name="ui_app_icons_select_all">Select all</string>
+    <string name="ui_app_icons_select_none">Clear selection</string>
+    <string name="ui_app_icons_select_app">Select %1$s</string>
+    <string name="ui_app_icons_reset_selected">Reset selected</string>
+    <string name="ui_app_icons_reset_confirm">Restore the default logo size and position for the selected apps?</string>
+    <string name="ui_app_icon_logo_zoom">Logo size</string>
+    <string name="ui_app_icon_logo_x">Horizontal offset</string>
+    <string name="ui_app_icon_logo_y">Vertical offset</string>
+    <string name="ui_app_icon_preview_unavailable">Icon preview unavailable</string>
+</resources>

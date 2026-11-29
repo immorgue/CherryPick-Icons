@@ -1,0 +1,27 @@
+<resources>
+    <string name="ui_desktop_app_icons">Иконки приложений</string>
+    <string name="ui_desktop_app_icons_hint">Размер и положение логотипа каждого приложения</string>
+    <string name="ui_app_icons_loading">Загрузка приложений…</string>
+    <string name="ui_app_icons_empty">Приложения для рабочего стола не найдены</string>
+    <string name="ui_app_icons_unavailable">Не удалось загрузить приложения</string>
+    <string name="ui_app_icons_edit">Изменить</string>
+    <string name="ui_app_icons_search">Поиск приложений</string>
+    <string name="ui_app_icons_clear_search">Очистить поиск</string>
+    <string name="ui_app_icons_no_results">Ничего не найдено</string>
+    <string name="ui_app_icons_selected_count">Выбрано: %1$d</string>
+    <string name="ui_app_icons_community_preset">Пресет сообщества</string>
+    <string name="ui_app_icons_preset_title">Это уже настроенный пресет от сообщества</string>
+    <string name="ui_app_icons_preset_message">Применить предустановленный пресет?</string>
+    <string name="ui_app_icons_preset_default_message">Применить предустановленный пресет? Это вернёт исходный размер и положение логотипов всех приложений.</string>
+    <string name="ui_app_icons_preset_applied">Пресет применён</string>
+    <string name="ui_app_icons_apply">Применить</string>
+    <string name="ui_app_icons_select_all">Выбрать все</string>
+    <string name="ui_app_icons_select_none">Снять выбор</string>
+    <string name="ui_app_icons_select_app">Выбрать %1$s</string>
+    <string name="ui_app_icons_reset_selected">Сбросить выбранные</string>
+    <string name="ui_app_icons_reset_confirm">Вернуть исходный размер и положение логотипов выбранных приложений?</string>
+    <string name="ui_app_icon_logo_zoom">Размер логотипа</string>
+    <string name="ui_app_icon_logo_x">Смещение по горизонтали</string>
+    <string name="ui_app_icon_logo_y">Смещение по вертикали</string>
+    <string name="ui_app_icon_preview_unavailable">Предпросмотр иконки недоступен</string>
+</resources>

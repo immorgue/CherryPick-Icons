@@ -18,7 +18,7 @@ internal object GlassGeometry {
         var depth:FloatArray?=null
     }
     private class NativeMask(val generation:Int,val geometry:Geometry)
-    private data class RimKey(val shape:ShapeKey,val opacity:Int,val edgeOnly:Boolean)
+    private data class RimKey(val shape:ShapeKey,val opacity:Int,val edgeOnly:Boolean,val optical:Boolean)
     private val nativeMasks=WeakHashMap<Bitmap,NativeMask>()
     private val contourFields=WeakHashMap<Bitmap,Bitmap>()
     // Sized for all plate, cluster and panel masks in use plus a history:
@@ -67,8 +67,8 @@ internal object GlassGeometry {
             shapes.put(key,it);nativeMasks[mask]=NativeMask(mask.generationId,it)
         }
     }
-    private fun depth(shape:Geometry):FloatArray {
-        shape.depth?.let {return it}
+    private fun depth(shape:Geometry):FloatArray = synchronized(shape) {
+        shape.depth?.let {return@synchronized it}
         val w=shape.key.w;val h=shape.key.h;val alpha=shape.alpha
         // The distance field follows native smooth corners, including padding.
         // Sub-pixel seeds: a pixel of coverage a has its centre about a-0.5 px
@@ -101,7 +101,7 @@ internal object GlassGeometry {
             }
         }
         shape.depth=depth
-        return depth
+        depth
     }
     @Synchronized fun rounding(mask:Bitmap)=geometry(mask).rounding
     @Synchronized fun box(mask:Bitmap)=geometry(mask).box
@@ -149,20 +149,22 @@ internal object GlassGeometry {
         shape.field=field;contourFields[mask]=field
         return field
     }
-    @Synchronized fun rim(mask:Bitmap,edgeOnly:Boolean=false,
-        opacity:Int=if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0):Bitmap {
+    fun rim(mask:Bitmap,edgeOnly:Boolean=false,
+        opacity:Int=if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0,optical:Boolean=false):Bitmap {
         val shape=geometry(mask)
-        val key=RimKey(shape.key,opacity.coerceIn(0,100),edgeOnly)
+        val key=RimKey(shape.key,opacity.coerceIn(0,if(optical)300 else 100),edgeOnly,optical)
         rims.get(key)?.let {return it}
+        android.os.Trace.beginSection("CherryPick.rimBake")
+        try {
         val width=mask.width;val height=mask.height
         val distance=depth(shape)
         val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         val pixels=IntArray(width*height)
         val edge=min(width,height).toFloat()
-        val strength=key.opacity*.016f
+        val strength=key.opacity*(if(optical).009f else .016f)
         // Tabulate both exponential falloffs at 1/8 px; evaluating exp() twice
         // for every pixel dominated rim creation for large plates.
-        val ringScale=if(edgeOnly)1.2f else max(.7f,edge*.010f)
+        val ringScale=if(optical)max(.9f,edge*.0175f) else if(edgeOnly)1.2f else max(.7f,edge*.010f)
         val bevelScale=max(1f,edge*.085f)
         val steps=(edge*4f+16f).toInt()
         val ringTable=FloatArray(steps) {exp(-(it/8f)/ringScale)}
@@ -191,7 +193,13 @@ internal object GlassGeometry {
             val c=(white/alpha*255).roundToInt().coerceIn(0,255)
             pixels[y*width+x]=Color.argb((alpha*255).roundToInt(),c,c,c)
         }
-        bitmap.setPixels(pixels,0,width,0,0,width,height);rims.put(key,bitmap);return bitmap
+        bitmap.setPixels(pixels,0,width,0,0,width,height)
+        synchronized(rims) {
+            rims.get(key)?.let { existing -> bitmap.recycle(); return existing }
+            rims.put(key,bitmap)
+        }
+        return bitmap
+        } finally {android.os.Trace.endSection()}
     }
     fun wallpaperShader(bitmap:Bitmap)=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply {
         if(android.os.Build.VERSION.SDK_INT>=33)setFilterMode(BitmapShader.FILTER_MODE_LINEAR)

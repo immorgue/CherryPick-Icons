@@ -1,6 +1,6 @@
 # CherryPick Icons
 
-**v0.3.255 Beta** · [Релизы / releases](https://github.com/immorgue/CherryPick-Icons/releases) · [Ченжлог / changelog](CHANGELOG.md) · [Совместимость / compatibility](COMPATIBILITY.md)
+**v0.3.273 Beta** · [Релизы / releases](https://github.com/immorgue/CherryPick-Icons/releases) · [Ченжлог / changelog](CHANGELOG.md) · [Совместимость / compatibility](COMPATIBILITY.md)
 
 Для этой версии нужен LSPosed с поддержкой libxposed API 102. После обновления перезапустите лаунчер.
 
@@ -24,11 +24,12 @@ This version requires LSPosed with libxposed API 102 support. Restart the launch
 - Стекло для совместимых виджетов фото, часов и погоды. Живое и статичное размытие обоев.
 - Интерфейс COUI на русском и английском с предпросмотрами, профилями обоев, импортом и экспортом настроек.
 - Конструктор рабочего стола с предпросмотром сетки, размерами и отступами. Изменение сетки может переставить элементы.
+- Редактор логотипов отдельных приложений с поиском, предпросмотром, настройкой размера и смещения.
 - Опциональные анимации приложений в стиле iOS и экспериментальный музыкальный островок.
 
 ### Совместимость и установка
 
-Бета проверена на устройстве с лаунчером 17.5.4. Для локальных APK лаунчеров 16.x и 17.x сверены классы и ресурсы. Анимации приложений выключены по умолчанию и пока не тестировались на ColorOS 16.
+На устройстве с лаунчером 17.5.4 проверены основные сценарии. Для доступных APK лаунчеров 16.x и 17.x отдельно сверены DEX-контракты. Анимации приложений выключены по умолчанию и пока не тестировались на ColorOS 16.
 
 1. Установите APK, выдайте рут и включите CherryPick Icons в LSPosed.
 2. В области действия выберите установленный системный лаунчер и CherryPick Icons.
@@ -39,7 +40,7 @@ This version requires LSPosed with libxposed API 102 support. Restart the launch
 
 ### Сборка
 
-Нужны JDK 17 и Android SDK с платформой API 35. Укажите путь к SDK в локальном
+Нужны JDK 17 и Android SDK с платформой API 37. Укажите путь к SDK в локальном
 `local.properties` (`sdk.dir=...`) или через `ANDROID_HOME`.
 
 ```powershell
@@ -99,11 +100,12 @@ and creating the interface.
 - Glass for compatible photo, clock, and weather widgets. Live and static wallpaper blur.
 - COUI interface in English and Russian with previews, wallpaper profiles, and settings import and export.
 - Desktop designer with a grid preview, item sizing, and spacing controls. Changing the grid can rearrange items.
+- Per-app logo editor with search, previews, size, and position controls.
 - Optional iOS-style app animations and an experimental music island.
 
 ### Compatibility and installation
 
-This beta was tested on a device running launcher 17.5.4. Classes and resources were verified in local 16.x and 17.x launcher APKs. App animations are off by default and haven’t been tested on ColorOS 16 yet.
+Key flows were tested on a device running launcher 17.5.4. DEX contracts were checked separately across the available 16.x and 17.x launcher APKs. App animations are off by default and haven’t been tested on ColorOS 16 yet.
 
 1. Install the APK, grant root access and enable CherryPick Icons in LSPosed.
 2. Select the installed system launcher and CherryPick Icons in the module scope.
@@ -114,7 +116,7 @@ This beta was tested on a device running launcher 17.5.4. Classes and resources 
 
 ### Building
 
-Use JDK 17 and Android SDK platform API 35. Set the SDK location in your local
+Use JDK 17 and Android SDK platform API 37. Set the SDK location in your local
 `local.properties` (`sdk.dir=...`) or through `ANDROID_HOME`.
 
 ```powershell

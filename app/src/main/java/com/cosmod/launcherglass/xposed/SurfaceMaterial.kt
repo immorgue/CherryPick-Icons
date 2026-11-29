@@ -2,6 +2,7 @@ package com.cosmod.launcherglass.xposed
 
 import android.graphics.*
 import android.os.SystemClock
+import android.os.Looper
 import android.util.LruCache
 import android.view.View
 import com.cosmod.launcherglass.util.*
@@ -26,7 +27,7 @@ internal object SurfaceMaterial {
     private const val REBUILD_INTERVAL_MS=48L
     var geometryRevision=0L
         private set
-    fun invalidateGeometry(){geometryRevision++;shapes.evictAll();tracks.clear();FolderPreviewShape.reset()}
+    fun invalidateGeometry(){geometryRevision++;shapes.evictAll();tracks.clear();warmups.clear();FolderPreviewShape.reset()}
     /**
      * Translation- and size-independent description of how the OEM built a
      * contour. Hashing absolute path coordinates changed the key whenever a
@@ -59,17 +60,17 @@ internal object SurfaceMaterial {
     private fun compatible(old:Track,key:Key,family:Long)=old.family==family && old.key.native==key.native &&
         key.width in old.key.width*4/5..old.key.width*5/4 && key.height in old.key.height*4/5..old.key.height*5/4
     private fun shape(bounds:Rect,radius:Float,path:Path?,native:android.graphics.drawable.Drawable?=null,nativeMask:Bitmap?=null,
-                      pathFingerprint:Long?=null,identity:Any?=null,view:View?=null):Shape {
+                      pathFingerprint:Long?=null,identity:Any?=null,view:View?=null,maxResolution:Int=384):Shape {
         val longest=maxOf(bounds.width(),bounds.height()).coerceAtLeast(1)
         // Keep the cluster mask's aspect ratio and radius without snapping
         // to the 4 px buckets. Exact final clipping is a native vector path;
         // inflating this texture to full size only made cold builds expensive.
         val exact=view?.javaClass?.name=="com.android.launcher3.viewcontainer.GridRecyclerView"
-        val scale=minOf(1f,384f/longest)
+        val scale=minOf(1f,maxResolution.toFloat()/longest)
         val rawW=bounds.width()*scale;val rawH=bounds.height()*scale
         // About 1% quantization absorbs sub-pixel layout and drag jitter; the
         // canvas scale in draw() maps the mask back onto the exact bounds.
-        val step=if(exact)1 else (maxOf(rawW,rawH)/96f).roundToInt().coerceIn(1,4)
+        val step=if(exact || maxResolution>384)1 else (maxOf(rawW,rawH)/96f).roundToInt().coerceIn(1,4)
         val w=((rawW/step).roundToInt()*step).coerceAtLeast(1)
         val h=((rawH/step).roundToInt()*step).coerceAtLeast(1)
         val hasPath=path!=null && !path.isEmpty
@@ -112,7 +113,7 @@ internal object SurfaceMaterial {
         val mask=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(mask);canvas.scale(w.toFloat()/bounds.width(),h.toFloat()/bounds.height())
         canvas.translate(-bounds.left.toFloat(),-bounds.top.toFloat())
-        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=Color.WHITE}
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {color=Color.WHITE}
         if(nativeMask!=null){
             // OEM card masks include a one-pixel transparent guard border.
             // Cropping that border matches TitleCardView's bounds-1 placement.
@@ -157,9 +158,17 @@ internal object SurfaceMaterial {
         // a narrow rim, with no extra inner bevel or rounded lens.
         val contourMask=if(!drawContour && path!=null && !path.isEmpty)
             shape(bounds,radius,path,pathFingerprint=pathFingerprint,identity=null,view=view).mask else shape.mask
+        val rimlessStyle=style.withoutEdgeHighlight()
+        val plateStyle=if (style.widgetRefraction && style.liquid && style.kyant?.needsBackdrop == true &&
+            (nativeMask != null || (path != null && !path.isEmpty)))
+            rimlessStyle.copy(cornerField=GlassGeometry.contourField(contourMask)) else rimlessStyle
+        fun drawRims(target:Canvas) {
+            if(decorate)contour(target,bounds,radius,path,nativeMask.takeIf {drawContour || path==null},
+                style,nativeShape,pathFingerprint)
+        }
         val footprint=local ?: RectF(bounds)
         if(canvas.isHardwareAccelerated && !TransitionCapture.captures(canvas) && NativeSurfaceLive.materialSource==null && !ForeignDraw.isForeign(view))
-            ParentBackdrop.record(view,identity,footprint,contourMask,radius,style,decorate)
+            ParentBackdrop.record(view,identity,footprint,contourMask,radius,plateStyle,decorate)
         val metrics=view.resources.displayMetrics
         if(!style.colorOnly && (TransitionCapture.captures(canvas) || NativeSurfaceLive.materialSource!=null)){
             val capturedBounds=Rect(bounds)
@@ -177,15 +186,17 @@ internal object SurfaceMaterial {
                 val saved=if(alpha<255)target.saveLayerAlpha(RectF(capturedBounds),alpha)else target.save()
                 try {
                     if(!drawContour && path!=null)target.clipPath(path)
-                    target.translate(capturedBounds.left.toFloat(),capturedBounds.top.toFloat())
-                    target.scale(capturedBounds.width().toFloat()/shape.mask.width,capturedBounds.height().toFloat()/shape.mask.height)
-                    val rect=Rect(0,0,shape.mask.width,shape.mask.height)
-                    IconMaterialRenderer.draw(target,rect,shape.mask,emptyGlyph,plateColor,style.opacity*255/100,!decorate,
-                        image,source,null,decorate,style,contourMask){out,area,blurred ->
-                        if(!blurred)clearPlate(out,area,shape.mask,plateColor,style.opacity*255/100,decorate)
-                        if(decorate && style.folderBackdrop!=FolderBackdrop.TRANSPARENT && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
-                            out.drawBitmap(GlassGeometry.rim(contourMask),null,area,Paint(Paint.FILTER_BITMAP_FLAG))
-                    }
+                    val plateSave=target.save()
+                    try {
+                        target.translate(capturedBounds.left.toFloat(),capturedBounds.top.toFloat())
+                        target.scale(capturedBounds.width().toFloat()/shape.mask.width,capturedBounds.height().toFloat()/shape.mask.height)
+                        val rect=Rect(0,0,shape.mask.width,shape.mask.height)
+                        IconMaterialRenderer.draw(target,rect,shape.mask,emptyGlyph,plateColor,style.opacity*255/100,!decorate,
+                            image,source,null,decorate,plateStyle,contourMask){out,area,blurred ->
+                            if(!blurred)clearPlate(out,area,shape.mask,plateColor,style.opacity*255/100,decorate)
+                        }
+                    }finally{target.restoreToCount(plateSave)}
+                    drawRims(target)
                 }finally{target.restoreToCount(saved)}
             })return true
         }
@@ -200,17 +211,19 @@ internal object SurfaceMaterial {
         val plateColor=style.plateColor ?: PrefsHelper.plateColor(SurfaceTone.base())
         val save=if(alpha<255)canvas.saveLayerAlpha(RectF(bounds),alpha)else canvas.save()
         try {
-            canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
-            canvas.scale(bounds.width().toFloat()/shape.mask.width,bounds.height().toFloat()/shape.mask.height)
-            val local=Rect(0,0,shape.mask.width,shape.mask.height)
-            IconMaterialRenderer.draw(canvas,local,shape.mask,emptyGlyph,plateColor,
-                style.opacity*255/100,!decorate,wallpaper,source,
-                IconMaterialRenderer.Binding(view,identity,RectF(footprint),metrics.widthPixels,metrics.heightPixels,alpha=alpha,
-                    foreign=ForeignDraw.isForeign(view) || TransitionCapture.renderingSnapshot),decorate,style,contourMask) {target,rect,blurred ->
-                if(!blurred)clearPlate(target,rect,shape.mask,plateColor,style.opacity*255/100,decorate)
-                if(decorate && style.folderBackdrop!=FolderBackdrop.TRANSPARENT && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
-                    target.drawBitmap(GlassGeometry.rim(contourMask),null,rect,Paint(Paint.FILTER_BITMAP_FLAG))
-            }
+            val plateSave=canvas.save()
+            try {
+                canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
+                canvas.scale(bounds.width().toFloat()/shape.mask.width,bounds.height().toFloat()/shape.mask.height)
+                val local=Rect(0,0,shape.mask.width,shape.mask.height)
+                IconMaterialRenderer.draw(canvas,local,shape.mask,emptyGlyph,plateColor,
+                    style.opacity*255/100,!decorate,wallpaper,source,
+                    IconMaterialRenderer.Binding(view,identity,RectF(footprint),metrics.widthPixels,metrics.heightPixels,alpha=alpha,
+                        foreign=ForeignDraw.isForeign(view) || TransitionCapture.renderingSnapshot),decorate,plateStyle,contourMask) {target,rect,blurred ->
+                    if(!blurred)clearPlate(target,rect,shape.mask,plateColor,style.opacity*255/100,decorate)
+                }
+            }finally{canvas.restoreToCount(plateSave)}
+            drawRims(canvas)
         }finally{canvas.restoreToCount(save)}
         return true
     }
@@ -233,12 +246,56 @@ internal object SurfaceMaterial {
             }
         }finally{target.restoreToCount(save)}
     }
-    fun contour(canvas:Canvas,bounds:Rect,radius:Float,path:Path?=null,nativeMask:Bitmap?=null,alpha:Float=1f){
-        if(!PrefsHelper.iconStroke || PrefsHelper.strokeOpacity<=0 || bounds.isEmpty)return
-        val shape=shape(bounds,radius,path,nativeMask=nativeMask)
-        canvas.drawBitmap(GlassGeometry.rim(shape.mask),null,bounds,Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            this.alpha = (alpha * 255f).roundToInt()
-        })
+    private fun highlight(style:GlassStyle):Int = when {
+        !style.liquid || style.colorOnly -> 0
+        PrefsHelper.iconPalette.autoLook>=0 || style.folderBackdrop==FolderBackdrop.TRANSPARENT -> PrefsHelper.kyant.highlight
+        else -> style.kyant?.highlight ?: 0
+    }
+    private fun stroke()=if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0
+    private val rimWorker=java.util.concurrent.Executors.newSingleThreadExecutor { work ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            work.run()
+        },"CherryPickRims").apply {isDaemon=true}
+    }
+    private data class RimWarmup(val mask:Bitmap,val stroke:Int,val highlight:Int)
+    private val warmups=WeakHashMap<View,RimWarmup>()
+    fun preparePanelContour(view:View,bounds:Rect,radius:Float,path:Path?,nativeMask:Bitmap?,
+        nativeShape:android.graphics.drawable.Drawable?,pathFingerprint:Long?,style:GlassStyle) {
+        if(!PrefsHelper.optimizeFolderRendering || bounds.isEmpty || Looper.myLooper()!=Looper.getMainLooper())return
+        val stroke=stroke()
+        val highlight=highlight(style)
+        if(stroke<=0 && highlight<=0)return
+        val mask=shape(bounds,radius,path,native=nativeShape,nativeMask=nativeMask,
+            pathFingerprint=pathFingerprint,maxResolution=768).mask
+        val warmup=RimWarmup(mask,stroke,highlight)
+        if(warmups[view]==warmup)return
+        warmups[view]=warmup
+        rimWorker.execute {
+            try {
+                if(stroke>0)GlassGeometry.rim(mask,opacity=stroke)
+                if(highlight>0)GlassGeometry.rim(mask,edgeOnly=true,opacity=highlight,optical=true)
+            }catch(t:Throwable){
+                GlassLogger.animationLimited("FolderMaterial","contour-warmup"){ "Contour warmup failed: ${t.message}" }
+            }
+        }
+    }
+    fun contour(canvas:Canvas,bounds:Rect,radius:Float,path:Path?,nativeMask:Bitmap?,style:GlassStyle,
+        nativeShape:android.graphics.drawable.Drawable?=null,pathFingerprint:Long?=null,alpha:Float=1f) {
+        if(bounds.isEmpty || alpha<=0f || (stroke()<=0 && highlight(style)<=0))return
+        // Keep the wallpaper sample small. Only the cached rim uses the
+        // physical plate resolution, so the edge stays sharp independently.
+        val mask=shape(bounds,radius,path,native=nativeShape,nativeMask=nativeMask,
+            pathFingerprint=pathFingerprint,maxResolution=768).mask
+        drawRims(canvas,bounds,mask,style,alpha)
+    }
+    fun drawRims(canvas:Canvas,bounds:Rect,mask:Bitmap,style:GlassStyle,alpha:Float=1f) {
+        val stroke=stroke()
+        val highlight=highlight(style)
+        if(stroke<=0 && highlight<=0)return
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {this.alpha=(alpha*255).roundToInt()}
+        if(stroke>0)canvas.drawBitmap(GlassGeometry.rim(mask,opacity=stroke),null,bounds,paint)
+        if(highlight>0)canvas.drawBitmap(GlassGeometry.rim(mask,edgeOnly=true,opacity=highlight,optical=true),null,bounds,paint)
     }
 
     internal fun drawWidgetFlight(canvas: Canvas, bounds: Rect, radius: Float, path: Path?,

@@ -35,6 +35,9 @@ import android.graphics.Matrix
 import android.graphics.Shader
 
 import com.cosmod.launcherglass.xposed.PrefsHelper
+import com.cosmod.launcherglass.xposed.DockMaterial
+import com.cosmod.launcherglass.xposed.SampleFrameClock
+import com.cosmod.launcherglass.ui.SettingsProvider
 
 import java.io.File
 
@@ -94,11 +97,15 @@ object WallpaperHelper {
             com.cosmod.launcherglass.xposed.FolderBackdrop.TRANSPARENT -> scoped(transparentFolder,context)
         }
     @Volatile private var staticDockWallpaper:Bitmap?=null
+    @Volatile private var liveDockWallpaper:Bitmap?=null
+    @Volatile private var liveDockStamp=0L
     @Volatile private var reuseStaticDock = true
+    val dockScrollRatio get()=if(PrefsHelper.dockLiveBlur)LiveBlurEngine.wallpaperScrollRatio else 0f
+    fun dockStamp()=wallpaperStamp+liveDockStamp
     fun getDockWallpaper(context:Context?=null):Bitmap? {
         if(!PrefsHelper.backdropEnabled)return null
-        val ctx=context ?: appContext
-        val live=ctx?.let {isLiveWallpaper(it)} ?: true
+        val live=DockMaterial.liveBlurEnabled()
+        if(live)liveDockWallpaper?.takeUnless {it.isRecycled}?.let {return it}
         if(!live)staticDockWallpaper?.takeUnless {it.isRecycled}?.let {return it}
         val image=scoped(dockOwn,context)
         // While a replacement loads, scoped() may still return the preceding
@@ -108,21 +115,24 @@ object WallpaperHelper {
         return image
     }
     private data class Backdrops(val shared: Bitmap, val folder: Bitmap?, val dock: Bitmap?, val transparentFolder: Bitmap?)
-    private class Dissolve(val previous: Backdrops, val next: Backdrops, val startedAt: Long, val captureEpoch: Long)
+    private class Dissolve(val previous: Backdrops, val next: Backdrops, val startedAt: Long, val captureEpoch: Long,
+        val preserveDock:Boolean)
     @Volatile private var dissolve: Dissolve? = null
     private var wakeNeedsLiveFrame = false
 
-    private fun applyBackdrops(frame: Backdrops) {
+    private fun applyBackdrops(frame: Backdrops, preserveDock: Boolean = false) {
         blurredWallpaper = frame.shared
         folderOwn.published = frame.folder
-        dockOwn.published = frame.dock
         transparentFolder.published = frame.transparentFolder
-        staticDockWallpaper = null
+        if(!preserveDock){
+            dockOwn.published = frame.dock
+            staticDockWallpaper = null
+        }
         wallpaperStamp++
     }
 
     // Runs with the wallpaper lock. Usual live frames are never dissolved.
-    private fun publishBackdrops(candidate: Bitmap, animated: Boolean) {
+    private fun publishBackdrops(candidate: Bitmap, animated: Boolean, preserveDock: Boolean = false) {
         reuseStaticDock = true
         val next = Backdrops(candidate, synchronized(folderOwn.candidates) { folderOwn.candidates.remove(candidate) },
             synchronized(dockOwn.candidates) { dockOwn.candidates.remove(candidate) },
@@ -130,11 +140,11 @@ object WallpaperHelper {
         val old = blurredWallpaper?.takeUnless(Bitmap::isRecycled)
         if (!animated || old == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             dissolve = null
-            applyBackdrops(next)
+            applyBackdrops(next,preserveDock)
             return
         }
         val previous = Backdrops(old, folderOwn.published, dockOwn.published, transparentFolder.published)
-        val swap = Dissolve(previous, next, SystemClock.uptimeMillis(), LauncherWallpaperCapture.captureEpoch)
+        val swap = Dissolve(previous, next, SystemClock.uptimeMillis(), LauncherWallpaperCapture.captureEpoch,preserveDock)
         dissolve = swap
         advanceDissolve(swap)
     }
@@ -165,7 +175,7 @@ object WallpaperHelper {
                     // Intermediates can never outlive a new wallpaper or the
                     // sleep epoch that started this transition.
                     val frame = intermediate?.takeIf { LauncherWallpaperCapture.acceptsCapture(swap.captureEpoch) }
-                    applyBackdrops(frame ?: swap.next)
+                    applyBackdrops(frame ?: swap.next,swap.preserveDock)
                     if (frame == null) dissolve = null
                 }
                 if (visible) mainHandler.post { LiveBlurEngine.onWallpaperFrameReady() }
@@ -173,9 +183,9 @@ object WallpaperHelper {
             }
         }, 28L)
     }
-    private fun withFolder(candidate:Bitmap,raw:Bitmap):Bitmap {
+    private fun withFolder(candidate:Bitmap,raw:Bitmap,includeDock:Boolean):Bitmap {
         if(folderOwn.active())withOwn(folderOwn,candidate,raw)
-        if(dockOwn.active())withOwn(dockOwn,candidate,raw)
+        if(includeDock && dockOwn.active())withOwn(dockOwn,candidate,raw)
         if(transparentFolder.active()){
             val sameFrame=if(com.cosmod.launcherglass.xposed.DockSettings.auto && dockOwn.processing()==transparentFolder.processing())
                 synchronized(dockOwn.candidates){dockOwn.candidates[candidate]} else null
@@ -195,6 +205,10 @@ object WallpaperHelper {
                 return
             }
         }
+        val image=processOwn(own,raw) ?: return
+        synchronized(own.candidates){own.candidates[candidate]=image}
+    }
+    private fun processOwn(own:OwnWallpaper,raw:Bitmap):Bitmap? {
         val options=own.processing()
         val h=minOf(600+options.quality*12,raw.height)
         val w=(raw.width.toFloat()*h/raw.height).roundToInt().coerceAtLeast(1)
@@ -210,9 +224,9 @@ object WallpaperHelper {
             GlassLogger.e(own.tag,"Own GPU processing unavailable; using CPU",t)
             null
         }else null
-        val image=gpuImage ?: run {
+        return gpuImage ?: run {
             val scaled=Bitmap.createScaledBitmap(raw,w,h,true)
-            val software=if(scaled.config==Bitmap.Config.HARDWARE)scaled.copy(Bitmap.Config.ARGB_8888,false) ?: return else scaled
+            val software=if(scaled.config==Bitmap.Config.HARDWARE)scaled.copy(Bitmap.Config.ARGB_8888,false) ?: return null else scaled
             val vivid=BackdropVibrancy.applyCpu(software,options.vibrancy)
             val input=vivid
             val actualRadius=radius
@@ -227,7 +241,6 @@ object WallpaperHelper {
             if(scaled!==raw && scaled!==software)scaled.recycle()
             output
         }
-        synchronized(own.candidates){own.candidates[candidate]=image}
     }
     @Volatile private var blurredWallpaper: Bitmap? = null
 
@@ -285,6 +298,10 @@ object WallpaperHelper {
     @Volatile private var liveFrameSignature: Long? = null
 
     private var livePublishSerial=0L
+    private val sharedLiveClock=SampleFrameClock()
+    private val dockLiveClock=SampleFrameClock()
+    private var dockLiveSignature=Long.MIN_VALUE
+    private var dockLiveRevision=Long.MIN_VALUE
 
     private val softwareSnapshots = WeakHashMap<Bitmap, Bitmap>()
 
@@ -305,27 +322,33 @@ object WallpaperHelper {
 
             try {
 
-                if (dissolve != null || LiveBlurEngine.freezeAnimationWallpaper || !valid() || !PrefsHelper.enabled || !PrefsHelper.backdropEnabled || (!LiveBlurEngine.isResumed && !com.cosmod.launcherglass.xposed.NativeSurfaceLive.active) ||
-
-                    (LiveBlurEngine.isAppLaunchInProgress && !com.cosmod.launcherglass.xposed.NativeSurfaceLive.active)) return@execute
+                if (dissolve != null || !valid()) return@execute
+                val sampleShared = LauncherWallpaperCapture.canSampleShared()
+                val sampleDock = LauncherWallpaperCapture.wantsDockMotion()
+                if (!sampleShared && !sampleDock) return@execute
 
                 signature = GpuWallpaperBlur.fingerprint(frame)
 
                 val radius = (if(PrefsHelper.colorOnly)0 else PrefsHelper.blurRadius).coerceIn(0, 50)
 
                 val revision = synchronized(this) { sourceRevision }
+                val now=System.nanoTime()
+                val sharedFps=PrefsHelper.liveFps.coerceIn(1,30)
+                val dockFps=PrefsHelper.dockBlurFps
+                val sharedDue=sampleShared && sharedLiveClock.remainingNs(now,sharedFps)==0L
+                val dockDue=sampleDock &&
+                    dockLiveClock.remainingNs(now,dockFps)==0L &&
+                    (signature!=dockLiveSignature || revision!=dockLiveRevision || liveDockWallpaper==null)
+                val context=appContext ?: return@execute
+                var sharedCandidate:Bitmap?=null
 
-                if (signature != liveFrameSignature || cachedBlurRadius != radius || cachedRevision != revision) {
-
-                    val context = appContext
-
-                    val candidate = if (context != null) loadAndBlurWallpaper(context, radius, frame) else null
+                if (sharedDue && (signature != liveFrameSignature || cachedBlurRadius != radius || cachedRevision != revision)) {
+                    val candidate = loadAndBlurWallpaper(context,radius,frame,includeDock=false)
 
                     if (candidate != null) synchronized(this) {
 
-                        if (!LiveBlurEngine.freezeAnimationWallpaper && valid() && revision == sourceRevision && radius == (if(PrefsHelper.colorOnly)0 else PrefsHelper.blurRadius).coerceIn(0, 50) &&
-
-                            PrefsHelper.enabled && ((LiveBlurEngine.isResumed && !LiveBlurEngine.isAppLaunchInProgress) || com.cosmod.launcherglass.xposed.NativeSurfaceLive.active)) {
+                        if (LauncherWallpaperCapture.canSampleShared() && valid() && revision == sourceRevision &&
+                            radius == (if(PrefsHelper.colorOnly)0 else PrefsHelper.blurRadius).coerceIn(0, 50)) {
 
                             systemSnapshot = frame
 
@@ -333,7 +356,9 @@ object WallpaperHelper {
 
                             retained = true
 
-                            publishBackdrops(candidate, wakeNeedsLiveFrame || cachedRevision != revision)
+                            publishBackdrops(candidate, wakeNeedsLiveFrame || cachedRevision != revision,preserveDock=true)
+                            sharedCandidate=candidate
+                            sharedLiveClock.record(now,sharedFps)
                             wakeNeedsLiveFrame = false
 
                             cachedBlurRadius = radius
@@ -358,7 +383,22 @@ object WallpaperHelper {
 
                     }
 
-                } else synchronized(this) { if (valid()) wakeNeedsLiveFrame = false }
+                } else if(sharedDue) synchronized(this) { if (valid()) wakeNeedsLiveFrame = false }
+
+                if(dockDue && valid() && LauncherWallpaperCapture.wantsDockMotion()){
+                    val dock=if(dockOwn.active())processOwn(dockOwn,frame)
+                        else sharedCandidate ?: loadAndBlurWallpaper(context,radius,frame,includeDock=false,includeFolders=false)
+                    if(dock!=null)synchronized(this){
+                        if(revision==sourceRevision && valid() && LauncherWallpaperCapture.wantsDockMotion()){
+                            liveDockWallpaper=dock
+                            liveDockStamp++
+                            dockLiveSignature=signature
+                            dockLiveRevision=revision
+                            dockLiveClock.record(now,dockFps)
+                            mainHandler.post { DockMaterial.requestWallpaperFrame() }
+                        }else if(dock!==sharedCandidate)dock.recycle()
+                    }
+                }
 
             } catch (t: Throwable) {
 
@@ -420,6 +460,7 @@ object WallpaperHelper {
         if (!preserveStaticDock) {
             reuseStaticDock = false
             staticDockWallpaper = null
+            liveDockWallpaper = null
         }
 
         // Keep the last completed bitmap until its replacement is ready. Display
@@ -793,12 +834,13 @@ object WallpaperHelper {
 
 
 
-    private fun loadAndBlurWallpaper(context: Context, radius: Int, frame: Bitmap? = null): Bitmap? {
+    private fun loadAndBlurWallpaper(context: Context, radius: Int, frame: Bitmap? = null, includeDock:Boolean=true,
+        includeFolders:Boolean=true): Bitmap? {
 
         try {
 
             val rawBitmap = frame ?: loadRawWallpaper(context)
-            if(rawBitmap!=null && PrefsHelper.iconPalette.autoLook>=0 && AutoIconPalette.useWallpaper(rawBitmap))
+            if(includeFolders && rawBitmap!=null && PrefsHelper.iconPalette.autoLook>=0 && AutoIconPalette.useWallpaper(rawBitmap))
                 mainHandler.post { PrefsHelper.loadPrefs(context) }
 
             if (rawBitmap == null) {
@@ -834,7 +876,7 @@ object WallpaperHelper {
 
                     if(it !== gpu)gpu.recycle()
 
-                }).let {withFolder(it,rawBitmap)}
+                }).let {if(includeFolders)withFolder(it,rawBitmap,includeDock)else it}
 
             } catch (t: Throwable) {
 
@@ -890,7 +932,7 @@ object WallpaperHelper {
             val processed=toned
             if(toned!==blurred && processed!==toned)toned.recycle()
             if(processed!==blurred)blurred.recycle()
-            return withFolder(processed,rawBitmap)
+            return if(includeFolders)withFolder(processed,rawBitmap,includeDock)else processed
 
         } catch (t: Throwable) {
 

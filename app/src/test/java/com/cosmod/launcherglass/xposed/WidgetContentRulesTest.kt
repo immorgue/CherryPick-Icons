@@ -3,9 +3,45 @@ package com.cosmod.launcherglass.xposed
 import com.cosmod.launcherglass.ui.SettingsDefaults
 import com.cosmod.launcherglass.util.AutoIconStyle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetContentRulesTest {
+    @Test fun widgetLensKeepsConfiguredRefractionAcrossWidgetKinds() {
+        val optics = KyantOptics(50, 350, 0)
+        val custom = KyantOptics(140, 450, 80, 100, 130)
+        val icon = GlassStyle(true, 0, 0, 4, 33, null, kyant = optics, finish = GlassFinish())
+        assertEquals(false, icon.widgetRefraction)
+        for (kind in WidgetKind.entries) {
+            val widget = WidgetGlassSettings.style(icon, kind, AutoIconStyle.TINTED, 40, 0, 0)
+            assertEquals(true, widget.widgetRefraction)
+            assertEquals(optics, widget.kyant)
+            assertEquals(custom, WidgetGlassSettings.style(icon, kind, AutoIconStyle.TINTED, 40, 0, 0,
+                kyantOverride=custom).kyant)
+            val frosted=icon.copy(liquid=false,kyant=optics.forMode(com.cosmod.launcherglass.ui.SettingsProvider.BLUR_STYLE_FROSTED))
+            assertEquals(frosted.kyant,WidgetGlassSettings.style(frosted,kind,AutoIconStyle.TINTED,40,0,0,
+                kyantOverride=custom).kyant)
+        }
+        for (shortEdge in listOf(220f, 492f)) {
+            val band = optics.band(shortEdge, widget = true)
+            assertTrue(band in 0f..shortEdge*.10f)
+            assertTrue(optics.amount(shortEdge, widget = true) in band*.39f..band*.52f)
+            assertTrue(custom.copy(width=300).band(shortEdge,widget=true)<=shortEdge*.15f)
+            assertEquals(0f, optics.copy(distortion = 0).amount(shortEdge, widget = true), 0f)
+        }
+    }
+
+    @Test fun matchingWidgetPlatesIsOptionalAndUsesTheIconOpacity() {
+        val icon = GlassStyle(false, 0, 0, 0, 33, null, finish = GlassFinish())
+        for (look in listOf(-1, AutoIconStyle.CLEAR, AutoIconStyle.TINTED)) {
+            for (kind in listOf(WidgetKind.PHOTO, WidgetKind.CLOCK, WidgetKind.WEATHER)) {
+                assertEquals(33, WidgetGlassSettings.style(icon, kind, look, 71, 0, 0, true).opacity)
+            }
+        }
+        assertEquals(0, WidgetGlassSettings.style(icon, WidgetKind.PHOTO, -1, 71, 0, 0).opacity)
+        assertEquals(71, WidgetGlassSettings.style(icon, WidgetKind.CLOCK, -1, 71, 0, 0).opacity)
+    }
+
     @Test fun clearAndTintedWidgetsFollowTheSelectedIconPlateAtDefaultOpacity() {
         for (kind in listOf(WidgetKind.CLOCK, WidgetKind.WEATHER)) {
             val center = SettingsDefaults.integer(requireNotNull(kind.opacityKey))

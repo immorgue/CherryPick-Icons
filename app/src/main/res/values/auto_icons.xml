@@ -26,6 +26,15 @@
     <string name="ui_auto_folder_clear">Transparent</string>
     <string name="ui_auto_folder_tinted">Match icons</string>
     <string name="ui_auto_folder_tinted_hint">Use the current icon color and glass material.</string>
+    <string name="ui_custom_folder_transparent_hint">Clear glass with the same blur radius as the icons.</string>
+    <string name="ui_custom_icon_background">Icon background color</string>
+    <string name="ui_custom_icon_logo_color">Logo color</string>
+    <string name="ui_custom_background_brightness">Background brightness</string>
+    <string name="ui_custom_logo_brightness">Logo brightness</string>
+    <string name="ui_widget_match_icon_opacity">Match icon background opacity</string>
+    <string name="ui_widget_match_icon_opacity_hint">Use icon glass opacity for widget backgrounds. Photo opacity stays adjustable.</string>
+    <string name="ui_widget_own_kyant">Custom Kyant glass</string>
+    <string name="ui_widget_own_kyant_hint">Liquid Glass widgets use icon settings by default. Turn this on to adjust them separately.</string>
     <string name="ui_developer_logo_color">Override icon logo color</string>
     <string name="ui_photo_widget_white_opaque">Keep white opaque</string>
     <string name="ui_photo_widget_white_opaque_hint">Light areas stay visible. Dark areas show the glass underneath.</string>

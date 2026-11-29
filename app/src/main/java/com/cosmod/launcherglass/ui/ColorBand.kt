@@ -11,7 +11,11 @@ internal class ColorBand(context: Context, val component: Int, compact: Boolean 
 ) : CouiSlider(context, heightDp = if (compact) 48 else 56,
     insetDp = (insetDp - 8f).coerceAtLeast(4f), forceDark = forceDark) {
     var monochrome = false
-        set(value) { field = value; updateGradient() }
+        set(value) {
+            if (field == value) return
+            field = value
+            updateGradient()
+        }
     var onChange: ((Int, Boolean) -> Unit)? = null
     private var hue = 30
     private var saturation = 25

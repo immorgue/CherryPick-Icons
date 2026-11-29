@@ -1,6 +1,6 @@
 """Validate the concrete private API contracts used by CherryPick. Static only."""
 from pathlib import Path
-import argparse,json,sys
+import argparse,json,re,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from launcher_contracts import inherited,load_apk
 
@@ -41,6 +41,32 @@ def verify(d):
  method('dock_visibility',p+'OplusHotseat;','hasVerticalHotseat','()Z')
  method('dock_visibility',p+'OplusBubbleTextView;','getIconBounds','(Landroid/graphics/Rect;)V')
  check('dock_visibility',p+'OplusDragLayer;' in d,'OplusDragLayer view for expanded dock')
+ for name in ['onResume','onPause']:
+  method('dock_live_transitions',p+'Launcher;',name,'()V',declared=True)
+ launch_signature='(Landroid/view/View;Landroid/content/Intent;'+p+'model/data/ItemInfo;)Z'
+ check('dock_live_transitions',any(m['name']=='startActivitySafely' and m['signature']==launch_signature
+  for owner in ['Launcher','views/AppLauncher'] for m in d.get(p+owner+';',{}).get('methods',[])),
+  'startActivitySafely launch signal')
+ for name,signature in [('setProgress','(F)V'),('setState','('+p+'LauncherState;)V')]:
+  method('app_drawer',p+'allapps/OplusAllAppsTransitionController;',name,signature,declared=True)
+ method('widget_host',p+'card/LauncherCardView;','dispatchDraw','(Landroid/graphics/Canvas;)V')
+ method('widget_host',p+'card/LauncherCardView;','getCardContentBounds','()Landroid/graphics/Rect;')
+ factory=inherited(d,p+'uioverrides/states/blurdrawable/MaterialBlurAnimHelper;','mStaticWallpaperBlurFactory','field') or ''
+ method('live_wallpaper',factory,'<init>','(Landroid/content/Context;Landroid/view/SurfaceControl;)V',declared=True)
+ factory_methods=[m for m in d.get(factory,{}).get('methods',[]) if not m['access']&8]
+ subscriptions=[]
+ for m in factory_methods:
+  listener=re.fullmatch(r'\((L[^;]+;)\)V',m['signature'])
+  if not listener:continue
+  frames=[f for f in d.get(listener[1],{}).get('methods',[])
+          if f['signature'].endswith(')V') and 'Landroid/graphics/Bitmap;' in f['signature']]
+  if len(frames)==1:subscriptions.append(m)
+ named=[m for m in subscriptions if m['name'].startswith('add') and m['name'].endswith('Listener')]
+ selected=named or [m for m in subscriptions if m['name']=='a' and any(
+  other['name']=='c' and other['signature']==m['signature'] for other in subscriptions)]
+ check('live_wallpaper',len(selected)==1,'unique native bitmap callback')
+ if len(selected)==1:
+  method('live_wallpaper',factory,'b' if selected[0]['name']=='a' else 'release','(Z)V',declared=True)
  toggle='Lcom/android/launcher/togglebar/views/'
  secondary=toggle+'ToggleToolbarSecondaryContainer;'
  toolbar=secondary if secondary in d else toggle+'ToggleStateToolbar;'
@@ -132,7 +158,10 @@ def verify(d):
  field('icon_theme',icon,'q' if compact else 'mIconConfig','Lcom/oplus/uxicon/helper/IconConfig;')
  if not legacy:method('icon_theme',icon,'r' if compact else 'isDarkIconEnable','(Landroid/content/res/Configuration;)Z')
  for n in (['x','z','B'] if compact else ['update','updateIconConfigIfNecessary','updateSettingConfig']):method('icon_theme',icon,n)
- return {'families':groups,'errors':errors,'desktop_api':'16 named' if legacy else ('17.5 compact' if compact else '17.3'),'surface':'renderer' if modern else 'legacy'}
+ custom_animation_runners=all(any(m['name']==name for m in d.get(p+'anim/engine/factory/'+owner+';',{}).get('methods',[]))
+  for owner,name in [('AppLaunchAnimRunner','onCreateAnimation'),('AppCloseAnimRunner','createAnimationInternal')])
+ return {'families':groups,'errors':errors,'desktop_api':'16 named' if legacy else ('17.5 compact' if compact else '17.3'),
+  'surface':'renderer' if modern else 'legacy','custom_animation_runners':custom_animation_runners}
 
 def main():
  p=argparse.ArgumentParser();p.add_argument('cache',type=Path);p.add_argument('--output',type=Path,required=True);a=p.parse_args();results=[]

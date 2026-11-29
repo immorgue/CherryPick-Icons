@@ -82,7 +82,7 @@ internal object DesktopGeometry {
                     if(width>=number(config,"heightPx","t"))return
                     val columns=Settings.System.getInt(context.contentResolver,"layout_cellcount_x",4).coerceAtLeast(1)
                     val result=DesktopSizing.iconPixels(base,percent,width/columns,(8*context.resources.displayMetrics.density).toInt())
-                    DesktopCells.setProfileIconSize(result)
+                    DesktopCells.setProfileIconSize(base,result)
                     param.result=result
                     GlassLogger.limited("DesktopGeometry","icons",100){"Native icon size $base -> $result px ($percent%)"}
                 }catch(t:Throwable){GlassLogger.limited("DesktopGeometry","icons-failed",100){"Icon sizing unavailable: ${t.message}"}}
@@ -94,8 +94,6 @@ internal object DesktopGeometry {
                  (icons?.name=="to5" && method.name=="b" && method.parameterTypes.contentEquals(arrayOf(IntArray::class.java))))
         }
         sizing.forEach {HookRuntime.hookMethod(it,iconHook)}
-        // 17.5.5 Global moves the icon calculation to an obfuscated contract.
-        DesktopCells.useWorkspaceIconFallback=sizing.isEmpty()
         if(sizing.isEmpty())GlassLogger.i("DesktopGeometry","Native icon size contract unavailable")
         for(method in listOf("getDimensionPixelSize","getDimensionPixelOffset"))
             HookReflection.findAndHookMethod(Resources::class.java,method,Int::class.javaPrimitiveType,object:HookCallback(){

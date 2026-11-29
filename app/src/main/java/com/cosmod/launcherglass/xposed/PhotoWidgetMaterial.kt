@@ -37,7 +37,7 @@ internal object PhotoWidgetMaterial {
         return null
     }
     fun onSettingsChanged(){
-        for (host in suppressed.keys.weakSnapshot()) {
+        for (host in suppressed.keys.weakSnapshot().toSet() + hiddenWeatherImages.keys.weakSnapshot()) {
             if (!enabled() || detections[host]?.let { !enabled(it.kind) } == true) restoreBackground(host)
         }
         hosts.keys.weakSnapshot().forEach {it.invalidate()}
@@ -56,9 +56,11 @@ internal object PhotoWidgetMaterial {
         val alpha: Int, val layer: WidgetBitmapBackdrop.Layer, val reportsAlpha: Boolean,
         val images: List<Pair<WeakReference<Drawable>, Int>>)
     private val suppressed = WeakHashMap<View, List<Suppressed>>()
+    private val hiddenWeatherImages = WeakHashMap<View, Map<View, Float>>()
 
     private fun restoreBackground(host: View) {
         suppressed.remove(host)?.forEach(::restoreLayer)
+        hiddenWeatherImages.remove(host)?.forEach { (view, alpha) -> if (view.alpha == 0f) view.alpha = alpha }
     }
 
     private fun restoreLayer(background: Suppressed) {
@@ -76,11 +78,12 @@ internal object PhotoWidgetMaterial {
         if (old.size == backgrounds.size && old.indices.all { index ->
                 val layer = old[index]
                 val target = backgrounds[index].target.get()
-                layer.target.get() === target && layer.drawable.get() === target?.background &&
-                    (!layer.reportsAlpha || target?.background?.alpha == 0) &&
+                val drawable=target?.background
+                layer.target.get() === target && layer.drawable.get() === drawable &&
+                    (!layer.reportsAlpha || drawable?.alpha == 0) &&
                     layer.images.all { (image, _) -> image.get()?.alpha == 0 }
             }) return old
-        restoreBackground(host)
+        suppressed.remove(host)?.forEach(::restoreLayer)
         return backgrounds.mapNotNull { suppressLayer(it.target.get(), it.layer) }.also {
             if (it.isNotEmpty()) suppressed[host] = it
         }
@@ -99,6 +102,18 @@ internal object PhotoWidgetMaterial {
         drawable.alpha = 0
         drawable.invalidateSelf()
         return Suppressed(WeakReference(target), WeakReference(drawable), alpha, layer, drawable.alpha == 0, images)
+    }
+
+    private fun replaceWeatherImages(host: View, images: List<View>) {
+        val old = hiddenWeatherImages[host].orEmpty()
+        if (old.size == images.size && images.all { old.containsKey(it) && it.alpha == 0f }) return
+        old.forEach { (view, alpha) -> if (view !in images && view.alpha == 0f) view.alpha = alpha }
+        if (images.isEmpty()) { hiddenWeatherImages.remove(host); return }
+        hiddenWeatherImages[host] = images.associateWith { image ->
+            val alpha = if (image.alpha > 0f) image.alpha else old[image] ?: 0f
+            image.alpha = 0f
+            alpha
+        }
     }
 
     private val attachment = object : View.OnAttachStateChangeListener {
@@ -156,9 +171,11 @@ internal object PhotoWidgetMaterial {
     }
     private data class WidgetSource(val info:Any?,val provider:ComponentName?,val cardType:Int?,
         val knownPhoto:Boolean,val kind:WidgetKind)
-    private data class Background(val target: WeakReference<View>, val drawable: WeakReference<Drawable>, val layer: WidgetBitmapBackdrop.Layer)
+    private data class Background(val target: WeakReference<View>, val drawable: WeakReference<Drawable>,
+        val layer: WidgetBitmapBackdrop.Layer)
     private data class Detection(val child:WeakReference<View>,val width:Int,val height:Int,
         val source:WidgetSource,val material:WidgetMaterial,val kind:WidgetKind,val backgrounds:List<Background>,
+        val weatherImages:List<WeakReference<View>>,
         val checkAgainAt:Long,val settlingUntil:Long)
     private val detections = WeakHashMap<View, Detection>()
 
@@ -174,7 +191,11 @@ internal object PhotoWidgetMaterial {
                 ?: try {info?.let {HookReflection.getObjectField(it,"providerName")} as? ComponentName}catch(_:Throwable){null}
             val cardType=try {HookReflection.callMethod(view,"getCardType") as? Int}catch(_:Throwable){null}
             val result=PhotoProviders.supports(provider?.packageName,provider?.className,cardType,true)
-            val title = runCatching { (HookReflection.callMethod(view, "getTitle") as? TextView)?.text }.getOrNull()
+            val title = when(val value=NativeIconAccess.call(view,"getTitle")){
+                is TextView -> value.text
+                is CharSequence -> value
+                else -> null
+            }
                 ?.takeIf { it.isNotBlank() }
                 ?: runCatching { info?.let { HookReflection.getObjectField(it, "title") } as? CharSequence }.getOrNull()
             return if(info!=null || result)WidgetSource(info,provider,cardType,result,kind(title,provider))else null
@@ -196,7 +217,9 @@ internal object PhotoWidgetMaterial {
         val active = suppressed[view].orEmpty().mapNotNull { state -> state.drawable.get()?.let { it to state.layer } }.toMap()
         val result = WidgetContentDetector.inspect(child, source.knownPhoto, source.kind, source.provider?.className, active)
         val backgrounds=result.backgrounds.mapNotNull { backdrop ->
-            backdrop.view.background?.let { Background(WeakReference(backdrop.view),WeakReference(it),backdrop.layer) }
+            backdrop.view.background?.let {
+                Background(WeakReference(backdrop.view),WeakReference(it),backdrop.layer)
+            }
         }
         val settlingUntil=previous?.settlingUntil ?: now+750L
         val isClockOrWeather=source.kind==WidgetKind.CLOCK || source.kind==WidgetKind.WEATHER ||
@@ -207,7 +230,7 @@ internal object PhotoWidgetMaterial {
         val delay=if(waitingForBackdrop)80L else 1000L
         if(waitingForBackdrop)view.postInvalidateDelayed(delay)
         return Detection(WeakReference(child),child.width,child.height,source,result.material,result.kind,
-            backgrounds,now+delay,settlingUntil).also { detections[view]=it }
+            backgrounds,result.weatherImages.map(::WeakReference),now+delay,settlingUntil).also { detections[view]=it }
     }
 
     fun install(loader:ClassLoader){
@@ -233,8 +256,8 @@ internal object PhotoWidgetMaterial {
                 val detected=detect(view,child) ?: run { restoreBackground(view); hosts[view]=false; return }
                 val source=detected.source
                 val provider=source.provider?.flattenToShortString() ?: "Card/${source.cardType}"
-                if(GlassLogger.enabled && logged.add("$provider/${detected.kind}/${detected.material}"))
-                    GlassLogger.i("PhotoWidget","$provider: ${detected.kind}/${detected.material}, backgrounds=${detected.backgrounds.size}")
+                if(GlassLogger.enabled && logged.add("$provider/${detected.kind}/${detected.material}/${detected.backgrounds.size}/${detected.weatherImages.size}"))
+                    GlassLogger.i("PhotoWidget","$provider: ${detected.kind}/${detected.material}, backgrounds=${detected.backgrounds.size}, weather images=${detected.weatherImages.size}")
                 if(detected.material==WidgetMaterial.NATIVE || !enabled(detected.kind)){
                     restoreBackground(view)
                     hosts[view]=false
@@ -291,7 +314,8 @@ internal object PhotoWidgetMaterial {
                         else -> base.opacity
                     }
                     val style = WidgetGlassSettings.style(base, detected.kind, PrefsHelper.iconPalette.autoLook, opacity,
-                        PrefsHelper.photoWidgetLiquidWidth, PrefsHelper.photoWidgetLiquidDistortion)
+                        PrefsHelper.photoWidgetLiquidWidth, PrefsHelper.photoWidgetLiquidDistortion, PrefsHelper.matchWidgetIconOpacity,
+                        PrefsHelper.widgetKyant)
                     val matrix=transform(view,child)
                     val snapshot = TransitionCapture.isSnapshotTarget(view) || TransitionCapture.captures(canvas) ||
                         NativeSurfaceLive.materialSource != null
@@ -338,6 +362,8 @@ internal object PhotoWidgetMaterial {
                     } finally { canvas.restoreToCount(save) }
                     if (!drawn && glassAlpha == 1f) { restoreBackground(view); return }
                     val backgrounds = replaceBackgrounds(view,detected.backgrounds)
+                    if (detected.weatherImages.isNotEmpty() || hiddenWeatherImages.containsKey(view))
+                        replaceWeatherImages(view,detected.weatherImages.mapNotNull(WeakReference<View>::get))
                     // The light native dial can have black marks, hands and digits.
                     // Lift their contrast on dark glass without changing its shared tint.
                     if (detected.kind == WidgetKind.CLOCK && backgrounds.any { it.layer.lightPlate } &&
@@ -374,6 +400,7 @@ internal object PhotoWidgetMaterial {
                     param.setObjectExtra("photoMask",nativeMask)
                     param.setObjectExtra("photoTransform",matrix)
                     param.setObjectExtra("widgetGlassAlpha",glassAlpha)
+                    param.setObjectExtra("widgetGlassStyle",style)
                     if(logged.add(provider))GlassLogger.i("PhotoWidget","Complete compositor attached: $provider, bounds=$bounds, nativeMask=${nativeMask!=null}, nativeShape=${nativePath!=null}, radius=$radius")
                 }catch(t:Throwable){GlassLogger.e("PhotoWidget","Photo material failed",t)}
                 }finally{android.os.Trace.endSection()}
@@ -393,7 +420,8 @@ internal object PhotoWidgetMaterial {
                     try {
                         canvas.concat(param.getObjectExtra("photoTransform") as Matrix)
                         SurfaceMaterial.contour(canvas,bounds,radius,param.getObjectExtra("photoPath") as? Path,
-                            param.getObjectExtra("photoMask") as? Bitmap,alpha)
+                            param.getObjectExtra("photoMask") as? Bitmap,param.getObjectExtra("widgetGlassStyle") as GlassStyle,
+                            alpha=alpha)
                     }finally{canvas.restoreToCount(outer)}
                 }catch(t:Throwable){GlassLogger.e("PhotoWidget","Photo contour failed",t)}
                 finally{android.os.Trace.endSection()}

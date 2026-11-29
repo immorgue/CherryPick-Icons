@@ -46,7 +46,10 @@ internal class ModuleAppearancePreview(
     private var dirty=true
     private var surfaceCorner: Float? = null
     private var icons:List<AppearanceIcons.Sample> = emptyList()
+    private var launcherIcon: LauncherIconPreview.Sample? = null
+    private var logoPlacement=IconLogoOverrides.default
     private var iconGlass=GlassStyle.icons()
+    private var widgetKyant:KyantOptics?=null
     private var iconProcessing=ScopedGlassSettings.Processing(0,0,0,50,false)
     private var saturation=100
     private var tintedPalette: IconPalette? = null
@@ -62,7 +65,17 @@ internal class ModuleAppearancePreview(
         refresh()
     }
     fun setLoadedSource(bitmap: Bitmap?, samples: List<AppearanceIcons.Sample>, app: AppearanceIcons.Sample) =
-        setSource(bitmap, if (materialSample) listOf(app) else samples)
+        setSource(bitmap, if (scope=="app_icon") icons else if (materialSample) listOf(app) else samples)
+    fun setAppIcon(sample:AppearanceIcons.Sample) = setSource(wallpaper,listOf(sample))
+    fun setLauncherIcon(sample: LauncherIconPreview.Sample) {
+        launcherIcon = sample
+        redraw()
+    }
+    fun setLogoPlacement(value:IconLogoOverrides.Placement){
+        if(logoPlacement==value)return
+        logoPlacement=value
+        redraw()
+    }
     fun refresh(){paletteOverride=null;redraw()}
     fun setCornerRadius(radius: Float) {
         if (surfaceCorner == radius) return
@@ -126,10 +139,16 @@ internal class ModuleAppearancePreview(
         }
         val bundle=Bundle().apply {
             for((key,value) in prefs.all)when(value){is Int->putInt(key,value);is Boolean->putBoolean(key,value)}
+            if(getBoolean(WidgetSettingsKeys.own))for(base in WidgetSettingsKeys.integers){
+                val key=WidgetSettingsKeys.key(base)
+                if(!containsKey(key))putInt(key,SettingsDefaults.inheritedGlassInteger(prefs,WidgetSettingsKeys,base))
+            }
         }
+        widgetKyant=WidgetGlassSettings.kyantOverride(bundle)
         PrefsHelper.iconPalette=(paletteOverride ?: AutoIconPalette.resolve(context, appearance,
             prefs.getBoolean(Keys.KEY_NATIVE_ICON_DARK,IconPalette.isSystemDark(context))) ?: IconPalette.resolve(context,n(Keys.KEY_COLOR_MODE),n(keys[0]),n(keys[1]),
             if(clear)n(Keys.KEY_CLEAR_BRIGHTNESS)else n(keys[2]),dark,clear))
+            .let { CustomIconTone.apply(it, bundle) }
             .copy(logoOverride = com.cosmod.launcherglass.util.LogoColor.read(bundle))
         val design=b(Keys.KEY_DESIGN_ENABLED)
         PrefsHelper.iconStroke=design && b(Keys.KEY_ICON_STROKE)
@@ -155,13 +174,18 @@ internal class ModuleAppearancePreview(
         PrefsHelper.blurRadius=if(b(Keys.KEY_BLUR_RADIUS_ENABLED))n(Keys.KEY_BLUR_RADIUS)else if(materialSample)20 else 0
         PrefsHelper.blurQuality=if(b(Keys.KEY_DEVELOPER_MODE))n(Keys.KEY_BLUR_QUALITY)else 0
         PrefsHelper.gpuEffects=!b(Keys.KEY_DEVELOPER_MODE) || b(Keys.KEY_GPU_EFFECTS)
+        if (scope == "app_icon") {
+            PrefsHelper.artworkDetection = b(Keys.KEY_DEVELOPER_MODE)
+            PrefsHelper.artworkTransparency = if (PrefsHelper.artworkDetection) n(Keys.KEY_ARTWORK_TRANSPARENCY)
+                else SettingsDefaults.integer(Keys.KEY_ARTWORK_TRANSPARENCY)
+        }
         PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(vibrancy,PrefsHelper.iconPalette)
         PrefsHelper.kyant=KyantOptics.read(bundle)
         if(PrefsHelper.iconPalette.autoLook>=0){
             // Automatic presets do not overwrite or inherit the custom color/blur controls.
             PrefsHelper.blurStyle=AutoIconStyle.materialMode(appearance.getInt(AutoIconStyle.MATERIAL,1),android.os.Build.VERSION.SDK_INT>=33)
             PrefsHelper.blurRadius=AutoIconStyle.blurRadius(appearance)
-            PrefsHelper.kyant=KyantOptics.forAutomaticIcons(appearance)
+            PrefsHelper.kyant=KyantOptics.forAutomaticIcons(appearance,bundle)
             saturation=100
             PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(100,PrefsHelper.iconPalette)
         }
@@ -243,6 +267,12 @@ internal class ModuleAppearancePreview(
                 "widget_clock" -> drawStatusWidget(canvas, w, h, WidgetKind.CLOCK)
                 "widget_weather" -> drawStatusWidget(canvas, w, h, WidgetKind.WEATHER)
                 "folders" -> drawFolders(canvas,w,h)
+                "app_icon" -> {
+                    val bounds = appIconBounds()
+                    val native = launcherIcon
+                    if (native != null && iconMaterialEnabled()) drawProcessedIcon(canvas, bounds, native.icon)
+                    else icons.firstOrNull()?.let { drawIconLayers(canvas, bounds, it) }
+                }
                 "tile_icons" -> {
                     val size = minOf(h * .65f, w * .33f)
                     val y = (h - size) / 2
@@ -257,7 +287,7 @@ internal class ModuleAppearancePreview(
                     else -> drawIconRow(canvas,w,top,edge)
                 }
             }
-            if(raw==null && !materialSample && onPreviewChanged==null){
+            if(raw==null && !materialSample && scope!="app_icon" && onPreviewChanged==null){
                 paint.color=Color.WHITE
                 paint.textAlign=Paint.Align.CENTER
                 paint.textSize=10 * resources.displayMetrics.density
@@ -268,6 +298,19 @@ internal class ModuleAppearancePreview(
 
     /** A preview is a crop of the wallpaper, with unchanged proportions and sample coordinates. */
     private fun footprint(image:Bitmap,bounds:RectF):RectF {
+        launcherIcon?.source?.let { placement ->
+            val display = resources.displayMetrics
+            val left = WallpaperFootprint.source(image, display.widthPixels, display.heightPixels,
+                RectF(placement.left * display.widthPixels, placement.top * display.heightPixels,
+                    placement.right * display.widthPixels, placement.bottom * display.heightPixels))
+            val icon = appIconBounds()
+            val scale = minOf(left.width() / icon.width(), left.height() / icon.height())
+            val w = bounds.width() * scale
+            val h = bounds.height() * scale
+            val x = (left.centerX() + (bounds.left - icon.centerX()) * scale).coerceIn(0f, (image.width - w).coerceAtLeast(0f))
+            val y = (left.centerY() + (bounds.top - icon.centerY()) * scale).coerceIn(0f, (image.height - h).coerceAtLeast(0f))
+            return RectF(x, y, (x + w).coerceAtMost(image.width.toFloat()), (y + h).coerceAtMost(image.height.toFloat()))
+        }
         val density = resources.displayMetrics.density
         val sceneWidth = if (materialSample) resources.displayMetrics.widthPixels - 32 * density else width.toFloat()
         val sceneHeight = if (materialSample) sceneWidth * .67f else height.toFloat()
@@ -278,6 +321,11 @@ internal class ModuleAppearancePreview(
         val offsetY = if (materialSample) (sceneHeight - height) / 2 else 0f
         return RectF(left+(bounds.left+offsetX)/sceneScale,top+(bounds.top+offsetY)/sceneScale,
             left+(bounds.right+offsetX)/sceneScale,top+(bounds.bottom+offsetY)/sceneScale)
+    }
+
+    private fun appIconBounds(): RectF {
+        val edge = minOf(width, height) * .68f
+        return RectF((width - edge) / 2, (height - edge) / 2, (width + edge) / 2, (height + edge) / 2)
     }
 
     private fun RectF.toRect()=Rect(left.roundToInt(),top.roundToInt(),right.roundToInt(),bottom.roundToInt())
@@ -317,10 +365,11 @@ internal class ModuleAppearancePreview(
         }
     }
 
+    private fun iconMaterialEnabled() = if (materialSample) materialMode != null else b(Keys.KEY_ENABLED) && b(ModuleFeatures.ICONS)
+
     private fun drawIconLayers(canvas: Canvas, bounds: RectF, sample: AppearanceIcons.Sample) {
-        val enabled = if (materialSample) materialMode != null else b(Keys.KEY_ENABLED) && b(ModuleFeatures.ICONS)
         var processedGlyph = false
-        val icon = if (!enabled) null else {
+        val icon = if (!iconMaterialEnabled()) null else {
             val glyph = sample.glyph
             val mask = sample.plate
             if (glyph == null || mask == null) {
@@ -330,14 +379,19 @@ internal class ModuleAppearancePreview(
             else ProcessedIcon(glyph, mask, PrefsHelper.iconPalette.background)
         }
         if(icon==null){paint.color=Color.WHITE;canvas.drawBitmap(sample.stock,null,bounds,paint);return}
+        val parts = if (processedGlyph) icon else icon.copy(glyphBitmap = tintGlyph(icon.glyphBitmap))
+        drawProcessedIcon(canvas, bounds, parts)
+    }
+
+    private fun drawProcessedIcon(canvas: Canvas, bounds: RectF, icon: ProcessedIcon) {
         val iconBackdrop=if(PrefsHelper.iconPalette.autoLook>=0)b(AutoIconStyle.BACKGROUND) else b(Keys.KEY_BLUR_ENABLED)
         val image=if((materialSample || iconBackdrop) && !IconMaterialRenderer.clearGlass(iconGlass))backdrop(canvas,iconProcessing)else null
         val source=image?.let {footprint(it,bounds)}
         val plateColor=if(image!=null)PrefsHelper.plateColor(icon.bgColor,saturation)else icon.bgColor
-        // Glyph masks supplied by the OS are alpha-only. Apply the active palette
-        // once by baking their tint when this preview's display list is rebuilt.
-        val parts = if (processedGlyph) icon else icon.copy(glyphBitmap = tintGlyph(icon.glyphBitmap))
-        IconMaterialRenderer.drawIcon(canvas,bounds.toRect(),parts,plateColor,iconGlass.opacity,image,source,style=iconGlass)
+        val adjusted = if (scope == "app_icon") IconLogoTransform.apply(icon, logoPlacement) else icon
+        val style = if (scope == "app_icon") iconGlass.copy(extendedLens = icon.plateMaskBitmap.width != icon.plateMaskBitmap.height)
+            else iconGlass
+        IconMaterialRenderer.drawIcon(canvas, bounds.toRect(), adjusted, plateColor, style.opacity, image, source, style = style)
     }
 
     private fun tintGlyph(glyph: Bitmap): Bitmap {
@@ -404,7 +458,8 @@ internal class ModuleAppearancePreview(
         if (enabled) {
             val style = WidgetGlassSettings.style(iconGlass, kind, PrefsHelper.iconPalette.autoLook,
                 n(requireNotNull(kind.opacityKey)),
-                n(Keys.KEY_PHOTO_WIDGET_LIQUID_WIDTH), n(Keys.KEY_PHOTO_WIDGET_LIQUID_DISTORTION))
+                n(Keys.KEY_PHOTO_WIDGET_LIQUID_WIDTH), n(Keys.KEY_PHOTO_WIDGET_LIQUID_DISTORTION),
+                b(Keys.KEY_WIDGET_MATCH_ICON_OPACITY), widgetKyant)
             val h = 120
             val w = (h * bounds.width() / bounds.height()).roundToInt().coerceAtLeast(1)
             val key = w to h
@@ -413,7 +468,9 @@ internal class ModuleAppearancePreview(
                 Canvas(it).drawPath(ContinuousCorners.path(Path(), RectF(0f, 0f, w.toFloat(), h.toFloat()), h * .20f), maskPaint)
                 widgetMasks.put(key, it)
             }
-            drawPlate(canvas, bounds, style, iconProcessing, mask)
+            val glass=if(style.liquid && style.kyant?.needsBackdrop==true)
+                style.copy(cornerField=GlassGeometry.contourField(mask)) else style
+            drawPlate(canvas, bounds, glass, iconProcessing, mask)
         } else {
             widgetInk.color = 0xff26292f.toInt()
             canvas.drawPath(ContinuousCorners.path(Path(), bounds, bounds.height() * .20f), widgetInk)
@@ -482,10 +539,10 @@ internal class ModuleAppearancePreview(
         val image=if(!IconMaterialRenderer.clearGlass(style))backdrop(canvas,processing)else null
         val color=style.plateColor ?: PrefsHelper.plateColor()
         val alpha=style.opacity*255/100
-        IconMaterialRenderer.draw(canvas,bounds.toRect(),mask,emptyGlyph,color,alpha,false,image,image?.let {footprint(it,bounds)},style=style){target,rect,blurred ->
+        val rect=bounds.toRect()
+        IconMaterialRenderer.draw(canvas,rect,mask,emptyGlyph,color,alpha,false,image,image?.let {footprint(it,bounds)},style=style.withoutEdgeHighlight()){target,rect,blurred ->
             if(!blurred)SurfaceMaterial.clearPlate(target,rect,mask,color,alpha,true)
-            if(style.folderBackdrop!=FolderBackdrop.TRANSPARENT && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0)
-                target.drawBitmap(GlassGeometry.rim(mask),null,rect,paint)
         }
+        SurfaceMaterial.drawRims(canvas,rect,mask,style)
     }
 }

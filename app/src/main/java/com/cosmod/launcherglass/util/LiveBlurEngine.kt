@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import com.cosmod.launcherglass.ui.SettingsProvider
+import com.cosmod.launcherglass.xposed.DockMaterial
 import com.cosmod.launcherglass.xposed.IconGlassHook
 import com.cosmod.launcherglass.xposed.PrefsHelper
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,6 +66,15 @@ object LiveBlurEngine {
     private val isTickerRunning = AtomicBoolean(false)
     private var transitionRefreshUntilMs = 0L
     private var appReturnUntilMs=0L
+    @Volatile private var dockFlightUntilMs = 0L
+    internal val isDockFlightActive: Boolean
+        get() = SystemClock.uptimeMillis() < dockFlightUntilMs
+
+    private fun startDockFlight() {
+        if (!DockMaterial.liveBlurEnabled()) return
+        dockFlightUntilMs = SystemClock.uptimeMillis() + 600L
+        LauncherWallpaperCapture.startMotionWatch()
+    }
     val freezeAnimationWallpaper:Boolean get()=PrefsHelper.staticAnimationBlur &&
         (isAppLaunchInProgress || com.cosmod.launcherglass.xposed.NativeSurfaceLive.hasStaticFlight ||
             SystemClock.uptimeMillis()<appReturnUntilMs)
@@ -159,7 +169,7 @@ object LiveBlurEngine {
             startTickerIfNeeded()
             return
         }
-        if(!com.cosmod.launcherglass.xposed.NativeSurfaceLive.active)LauncherWallpaperCapture.stopMotionWatch()
+        if (!LauncherWallpaperCapture.wantsDockMotion()) LauncherWallpaperCapture.stopMotionWatch()
         mainHandler.removeCallbacks(tickerRunnable)
         isTickerRunning.set(false)
         isMoving = false
@@ -172,6 +182,7 @@ object LiveBlurEngine {
         isAppLaunchInProgress = true
         com.cosmod.launcherglass.xposed.HomeGestureBar.leaving()
         com.cosmod.launcherglass.xposed.NativeSurfaceLive.onFlightStarted(opening=true)
+        startDockFlight()
         stopFrameLoop()
     }
 
@@ -184,6 +195,7 @@ object LiveBlurEngine {
         lastMotionTimeMs = SystemClock.uptimeMillis()
         com.cosmod.launcherglass.xposed.NativeSurfaceLive.onFlightStarted(opening=false)
         transitionRefreshUntilMs = maxOf(transitionRefreshUntilMs, lastMotionTimeMs + 600L)
+        startDockFlight()
         if (wasSuspended) IconGlassHook.requestLiveFrame()
         startTickerIfNeeded()
     }
@@ -290,6 +302,7 @@ object LiveBlurEngine {
             isEditing=false;isAppLaunchInProgress=false;isWorkspaceBlurSuspended=false
             clearWorkspaceScroll()
             transitionRefreshUntilMs=0L
+            dockFlightUntilMs=0L
             return@onMainThread
         }
         LauncherWallpaperCapture.stopMotionWatch()
@@ -416,6 +429,7 @@ object LiveBlurEngine {
     }
 
     fun onActivityResumed() = onMainThread {
+        val returning = !isResumed || isAppLaunchInProgress
         if (!isResumed) com.cosmod.launcherglass.xposed.WidgetFlight.onLauncherReturning()
         holdReturningWallpaper()
         isAppLaunchInProgress = false
@@ -426,6 +440,7 @@ object LiveBlurEngine {
         mainHandler.removeCallbacks(tickerRunnable)
         isTickerRunning.set(false)
         transitionRefreshUntilMs = maxOf(transitionRefreshUntilMs, lastMotionTimeMs + 600L)
+        if (returning) startDockFlight()
         startTickerIfNeeded()
         LauncherWallpaperCapture.startMotionWatch()
         IconGlassHook.requestLiveFrame()

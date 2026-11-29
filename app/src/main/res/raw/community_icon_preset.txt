@@ -1,0 +1,11 @@
+com.android.chrome|117|0|0
+com.android.settings|112|0|0
+com.android.vending|120|0|0
+com.discord|115|0|0
+com.exteraless.app|117|0|0
+com.google.android.apps.youtube.music|114|0|0
+com.google.android.gm|114|0|0
+com.google.android.youtube|118|0|0
+com.pinterest|115|0|-7
+me.weishu.kernelsu|112|0|0
+org.amnezia.vpn|82|0|0

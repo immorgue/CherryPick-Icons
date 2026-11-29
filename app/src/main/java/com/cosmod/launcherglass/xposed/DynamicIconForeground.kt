@@ -4,6 +4,7 @@ import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.os.Build
 import com.cosmod.launcherglass.util.GlassVolume
+import com.cosmod.launcherglass.util.IconLogoOverrides
 import java.util.WeakHashMap
 
 /** Keep native clock/calendar artwork live on the GPU, without per-tick GPU readbacks. */
@@ -18,10 +19,16 @@ internal object DynamicIconForeground {
     }
 
     /** [reuse]: an OEM decoration re-records the icon; show the current artwork node as is. */
-    fun draw(icon: Drawable, canvas: Canvas, bounds: Rect, background: Int, source: Bitmap, reuse: Boolean = false, nativeDraw: (Canvas) -> Unit): Boolean {
+    fun draw(icon: Drawable, canvas: Canvas, bounds: Rect, background: Int, source: Bitmap, reuse: Boolean = false,
+        placement: IconLogoOverrides.Placement? = null, mask: Bitmap? = null, nativeDraw: (Canvas) -> Unit): Boolean {
         if (Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated) return false
+        fun drawNode(node:RenderNode) {
+            if(placement!=null && mask!=null)IconLogoTransform.draw(canvas,bounds,mask,placement) { target,_ -> target.drawRenderNode(node) }
+            else canvas.drawRenderNode(node)
+        }
         if (reuse) entries[icon]?.let { entry ->
-            if (entry.node.hasDisplayList()) { canvas.drawRenderNode(entry.node); return true }
+            if (entry.node.hasDisplayList() && (placement==null || (entry.node.left==bounds.left && entry.node.top==bounds.top &&
+                    entry.node.right==bounds.right && entry.node.bottom==bounds.bottom))) { drawNode(entry.node); return true }
         }
         val entry = entries.getOrPut(icon) { Entry(RenderNode("CherryPick.nativeDynamicArtwork"), RuntimeShader(SOURCE)) }
         if (entry.source !== source) {
@@ -69,7 +76,7 @@ internal object DynamicIconForeground {
             recording.translate(-bounds.left.toFloat(), -bounds.top.toFloat())
             nativeDraw(recording)
         } finally { entry.node.endRecording() }
-        canvas.drawRenderNode(entry.node)
+        drawNode(entry.node)
         return true
     }
 

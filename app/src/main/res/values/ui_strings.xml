@@ -140,6 +140,10 @@
     <string name="ui_photo_widget_tint">Use icon color</string>
 
     <string name="ui_optimize_mini_icons">Folder mini-icons: 30 FPS</string>
+    <string name="ui_color_only_small_folder_icons">Small folder mini-icons: Color only</string>
+    <string name="ui_color_only_small_folder_icons_hint">Uses a translucent color plate for previews in 1×1 folders and blends it into glass when they open.</string>
+    <string name="ui_optimize_folder_rendering">Optimize folder rendering</string>
+    <string name="ui_optimize_folder_rendering_hint">Skips redundant blur updates in an open folder at rest and prepares its contour ahead of drawing when possible.</string>
     <string name="ui_optimize_mini_icons_hint">Limits small icons in 1×1 folders and tiny previews in large folders to 30 FPS. Blur stays enabled; refraction is disabled for these miniatures. Large icons follow the global blur limit; limits below 30 FPS also apply to miniatures.</string>
     <string name="ui_artwork_icons">Icons without a plate (experimental)</string>
     <string name="ui_artwork_transparency">Tint transparency</string>
@@ -275,6 +279,9 @@
     <string name="ui_mode_kyant">Liquid Glass (Kyant)</string>
     <string name="ui_mode_kyant_hint">Clear center with soft refraction and light along the edges.</string>
     <string name="ui_kyant_highlight">Edge highlight</string>
+    <string name="ui_auto_edge_highlight_hint">Highlights the edge of Liquid icons in Auto mode.</string>
+    <string name="ui_dock_live_blur">Live dock blur</string>
+    <string name="ui_dock_blur_fps">Dock blur FPS</string>
     <string name="ui_kyant_magnifier">Magnifier lens</string>
     <string name="ui_kyant_basic">Basic lens</string>
     <string name="ui_kyant_control_center">Control Center lens</string>

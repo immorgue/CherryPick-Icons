@@ -8,7 +8,7 @@ import kotlin.math.*
 /** Software counterpart of LiquidGlassShader: the same lens, native mask and linear sampling. */
 internal object CpuLiquidGlass {
     private data class Key(val width:Int,val height:Int,val rounding:Float,val kyant:KyantOptics?,val field:Bitmap?,
-        val box:GlassGeometry.MaskBox)
+        val box:GlassGeometry.MaskBox,val smoothLens:Boolean,val widgetRefraction:Boolean)
     private data class Coordinates(val x:FloatArray,val y:FloatArray,val light:FloatArray?,
         val dispersionX:FloatArray?,val dispersionY:FloatArray?)
     private data class Pixels(val generation:Int,val pixels:IntArray)
@@ -28,7 +28,10 @@ internal object CpuLiquidGlass {
         val halfWidth=key.box.halfWidth*w;val halfHeight=key.box.halfHeight*h
         val boxX=key.box.centerX*w;val boxY=key.box.centerY*h
         val r=2f*min(halfWidth,halfHeight)*key.rounding.coerceIn(0f,.5f)
+        val smoothRadius=SmoothLensContour.radius(2f*min(halfWidth,halfHeight),key.rounding)
         val kyant=key.kyant
+        val band=kyant?.band(edge,key.widgetRefraction) ?: 0f
+        val amount=kyant?.amount(edge,key.widgetRefraction) ?: 0f
         val field=key.field
         val fieldPixels=field?.let {
             java.nio.ByteBuffer.allocateDirect(it.width*it.height*8).order(java.nio.ByteOrder.nativeOrder()).apply {
@@ -49,7 +52,11 @@ internal object CpuLiquidGlass {
                 val len=distanceLength
                 var nx=sign(centerX)*(if(len>.0001f)ox/len else if(qx>qy)1f else 0f)
                 var ny=sign(centerY)*(if(len>.0001f)oy/len else if(qx>qy)0f else 1f)
-                if(field!=null && fieldPixels!=null){
+                if(key.smoothLens){
+                    SmoothLensContour.sample(centerX,centerY,halfWidth,halfHeight,smoothRadius){x,y,d ->
+                        nx=x;ny=y;distance=d
+                    }
+                }else if(field!=null && fieldPixels!=null){
                     val fx=(px*field.width/w-.5f).coerceIn(0f,(field.width-1).toFloat())
                     val fy=(py*field.height/h-.5f).coerceIn(0f,(field.height-1).toFloat())
                     val xx=fx.toInt();val yy=fy.toInt();val dx=fx-xx;val dy=fy-yy
@@ -63,18 +70,24 @@ internal object CpuLiquidGlass {
                     nx/=normalLength;ny/=normalLength
                     distance=-component(2)*max(field.width,field.height)*max(w.toFloat()/field.width,h.toFloat()/field.height)
                 }
-                val t=(1f+distance/max(kyant.band(edge),.5f)).coerceIn(0f,1f)
-                val shift=(1f-sqrt(max(0f,1f-t*t)))*kyant.amount(edge)
+                val t=(1f+distance/max(band,.5f)).coerceIn(0f,1f)
+                val widgetShift=if(key.widgetRefraction)amount*t*t*(3f-2f*t) else 0f
                 val i=y*w+x
                 val lighting=(nx+ny)*.7071f
-                val bendX=nx+(centerX/halfWidth).coerceIn(-1f,1f)*abs(ny)*.8f
                 if(kyant.dispersion>0){
-                    val spread=t*t*min(kyant.amount(edge)*.22f,edge*.025f)*kyant.dispersionFactor
+                    val spread=(if(key.widgetRefraction)widgetShift*.035f else t*t*min(amount*.22f,edge*.025f))*kyant.dispersionFactor
                     result.dispersionX!![i]=nx*spread/w
                     result.dispersionY!![i]=ny*spread/h
                 }
-                result.x[i]=(px-bendX*shift)/w
-                result.y[i]=(py-ny*shift)/h
+                if (key.widgetRefraction) {
+                    result.x[i]=(px-nx*widgetShift)/w
+                    result.y[i]=(py-ny*widgetShift)/h
+                } else {
+                    val shift=(if(key.smoothLens)SmoothLensContour.shift(t)else 1f-sqrt(max(0f,1f-t*t)))*amount
+                    val bendX=nx+(centerX/halfWidth).coerceIn(-1f,1f)*abs(ny)*.8f
+                    result.x[i]=(px-bendX*shift)/w
+                    result.y[i]=(py-ny*shift)/h
+                }
                 val light=abs(lighting)
                 val lightWidth=edge*.035f
                 result.light!![i]=light*(1f-smooth(0f,max(1f,lightWidth),abs(distance)))*kyant.light
@@ -94,7 +107,8 @@ internal object CpuLiquidGlass {
         val bottom=((pixels[yy*width+x] ushr shift) and 255)*(1f-fx)+((pixels[yy*width+xx] ushr shift) and 255)*fx
         return (top*(1f-fy)+bottom*fy)/255f
     }
-    fun shader(wallpaper:Bitmap,mask:Bitmap,width:Int,height:Int,source:RectF,rounding:Float,style:GlassStyle):Shader {
+    fun shader(wallpaper:Bitmap,mask:Bitmap,width:Int,height:Int,source:RectF,rounding:Float,style:GlassStyle,
+        box:GlassGeometry.MaskBox=GlassGeometry.box(mask)):Shader {
         val pixels=images[wallpaper]?.takeIf {it.generation==wallpaper.generationId}?.pixels ?: run {
             val readable=if(wallpaper.config==Bitmap.Config.HARDWARE)wallpaper.copy(Bitmap.Config.ARGB_8888,false)else wallpaper
             val data=IntArray(wallpaper.width*wallpaper.height)
@@ -102,7 +116,7 @@ internal object CpuLiquidGlass {
             if(readable!==wallpaper)readable.recycle()
             images[wallpaper]=Pixels(wallpaper.generationId,data);data
         }
-        val map=coordinates(Key(width,height,rounding,style.kyant,style.cornerField,GlassGeometry.box(mask)))
+        val map=coordinates(Key(width,height,rounding,style.kyant,style.cornerField,box,style.hasSmoothLens,style.widgetRefraction))
         val alpha=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         Canvas(alpha).drawBitmap(mask,null,Rect(0,0,width,height),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         val output=IntArray(width*height);alpha.getPixels(output,0,width,0,0,width,height)

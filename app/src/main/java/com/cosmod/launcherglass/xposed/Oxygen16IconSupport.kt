@@ -35,9 +35,12 @@ internal object Oxygen16IconSupport {
                 val canvas=param.args.getOrNull(0) as? Canvas ?: return
                 val bounds=param.args.getOrNull(1) as? Rect ?: return
                 try {
-                    if(background(drawable)==null)return
+                    val plate=background(drawable) ?: return
                     val source=subLayer(drawable) ?: return
-                    val glyph=software(source)
+                    val nativeGlyph=software(source)
+                    val placement=IconGlassHook.logoPlacement(drawable)
+                    val glyph=if(placement==null)nativeGlyph
+                        else IconLogoTransform.bitmap(nativeGlyph,plate.plateMaskBitmap,placement)
                     val paint=Paint(NativeIconAccess.field(drawable,"mPaintSubLayer") as? Paint ?: Paint(3))
                     val palette=PrefsHelper.iconPalette
                     if(palette.colorsLogo)paint.colorFilter=palette.filter

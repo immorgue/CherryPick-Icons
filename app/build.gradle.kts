@@ -11,8 +11,8 @@ android {
         applicationId = "com.cosmod.launcherglass"
         minSdk = 31
         targetSdk = 35
-        versionCode = 555
-        versionName = "0.3.255-dev"
+        versionCode = 573
+        versionName = "0.3.273"
     }
 
     signingConfigs {
@@ -71,6 +71,8 @@ dependencies {
     testImplementation(files("libs/libxposed-api-102.0.0.jar"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.navigationevent:navigationevent:1.1.2")
+    implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
     implementation("com.google.android.material:material:1.12.0")
     implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")

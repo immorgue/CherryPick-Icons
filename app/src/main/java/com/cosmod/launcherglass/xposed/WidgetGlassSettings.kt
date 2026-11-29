@@ -3,6 +3,7 @@ package com.cosmod.launcherglass.xposed
 import android.os.Bundle
 import com.cosmod.launcherglass.ui.SettingsDefaults
 import com.cosmod.launcherglass.ui.SettingsProvider as Keys
+import com.cosmod.launcherglass.ui.WidgetSettingsKeys
 import com.cosmod.launcherglass.util.AutoIconStyle
 import kotlin.math.roundToInt
 
@@ -40,15 +41,20 @@ internal data class WidgetGlassOptions(val enabled: Boolean, val opacity: Int) {
 }
 
 internal object WidgetGlassSettings {
-    fun style(base: GlassStyle, kind: WidgetKind, look: Int, tintOpacity: Int, photoWidth: Int, photoDistortion: Int): GlassStyle =
+    fun kyantOverride(bundle:Bundle):KyantOptics? = if(bundle.getBoolean(WidgetSettingsKeys.own))
+        KyantOptics.read(bundle,WidgetSettingsKeys::key) else null
+
+    fun style(base: GlassStyle, kind: WidgetKind, look: Int, tintOpacity: Int, photoWidth: Int,
+        photoDistortion: Int, matchIconOpacity: Boolean = false, kyantOverride: KyantOptics? = null): GlassStyle =
         when (kind) {
-            WidgetKind.CLOCK, WidgetKind.WEATHER -> base.copy(opacity = opacity(base.opacity, kind, look, tintOpacity), extendedLens = true)
+            WidgetKind.CLOCK, WidgetKind.WEATHER -> base.copy(
+                opacity = if (matchIconOpacity) base.opacity else opacity(base.opacity, kind, look, tintOpacity), extendedLens = true)
             WidgetKind.PHOTO -> {
-                val plate=base.copy(opacity=if(base.colorOnly)base.opacity else 0,extendedLens=true)
+                val plate=base.copy(opacity=if(base.colorOnly || matchIconOpacity)base.opacity else 0,extendedLens=true)
                 if(look>=AutoIconStyle.DEFAULT)plate else plate.copy(width=photoWidth,distortion=photoDistortion)
             }
             WidgetKind.OTHER -> base.copy(opacity=if(base.colorOnly)base.opacity else 0,extendedLens=true)
-        }
+        }.copy(widgetRefraction = true, kyant = if(base.liquid)kyantOverride ?: base.kyant else base.kyant)
 
     internal fun opacity(iconOpacity: Int, kind: WidgetKind, look: Int, value: Int): Int {
         if (look < AutoIconStyle.DEFAULT) return value

@@ -2,9 +2,19 @@ package com.cosmod.launcherglass.ui
 
 import com.cosmod.launcherglass.util.AutoIconStyle
 import com.cosmod.launcherglass.util.LogoColor
+import com.cosmod.launcherglass.util.CustomIconTone
+import android.content.SharedPreferences
+import com.cosmod.launcherglass.xposed.KyantOptics
 
 /** Defaults for absent keys only. Existing installations retain their saved values. */
 object SettingsDefaults {
+    internal fun inheritedGlassInteger(prefs:SharedPreferences,scope:ScopedSettingsKeys,base:String):Int {
+        if(scope===WidgetSettingsKeys && prefs.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1) {
+            return KyantOptics.forAutomaticIcons(prefs::getInt,prefs::getBoolean).setting(base)
+        }
+        return prefs.getInt(base,integer(base))
+    }
+
     internal fun seedOwnGlassSettings(prefs: android.content.SharedPreferences) {
         var editor: android.content.SharedPreferences.Editor?=null
         fun edit()=editor ?: prefs.edit().also {editor=it}
@@ -12,7 +22,7 @@ object SettingsDefaults {
             if(!prefs.getBoolean(scope.own,false))continue
             for(base in scope.integers){
                 val key=scope.key(base)
-                if(!prefs.contains(key))edit().putInt(key,prefs.getInt(base,integer(base)))
+                if(!prefs.contains(key))edit().putInt(key,inheritedGlassInteger(prefs,scope,base))
             }
             for(base in scope.booleans){
                 val key=scope.key(base)
@@ -30,6 +40,9 @@ object SettingsDefaults {
     }
 
     fun initialize(context: android.content.Context, prefs: android.content.SharedPreferences) {
+        if (!prefs.contains(CustomIconTone.ENABLED) && CustomIconTone.glyphKeys.any(prefs::contains)) {
+            prefs.edit().putBoolean(CustomIconTone.ENABLED, true).apply()
+        }
         // Capture before migrations populate an otherwise fresh preference file.
         val hadSavedValues = prefs.all.isNotEmpty()
         preservePreviousAppearance(prefs, hadSavedValues)
@@ -52,7 +65,8 @@ object SettingsDefaults {
             newSwitches.forEach { putBoolean(it, old) }
         }.apply()
         val modeEditor=prefs.edit()
-        (listOf(SettingsProvider.KEY_BLUR_STYLE)+ScopedSettingsKeys.all.map {it.key(SettingsProvider.KEY_BLUR_STYLE)}).forEach {key ->
+        (listOf(SettingsProvider.KEY_BLUR_STYLE)+ScopedSettingsKeys.all.filter {SettingsProvider.KEY_BLUR_STYLE in it.integers}
+            .map {it.key(SettingsProvider.KEY_BLUR_STYLE)}).forEach {key ->
             if(prefs.contains(key) && prefs.getInt(key,0)==SettingsProvider.BLUR_STYLE_LIQUID)modeEditor.putInt(key,SettingsProvider.BLUR_STYLE_KYANT)
         }
         modeEditor.apply()
@@ -186,6 +200,8 @@ object SettingsDefaults {
         SettingsProvider.KEY_BOOT_RESTART to true,
         SettingsProvider.KEY_BOOT_RESTART_TOAST to true,
         SettingsProvider.KEY_DEVELOPER_MODE to false,
+        SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT to false,
+        SettingsProvider.KEY_DOCK_LIVE_BLUR to true,
         SettingsProvider.KEY_GPU_EFFECTS to true,
         SettingsProvider.KEY_HAZE_ENABLED to false,
         SettingsProvider.KEY_LIMIT_CLOSING_BLUR to true,
@@ -195,12 +211,17 @@ object SettingsDefaults {
         SettingsProvider.KEY_KYANT_CONTROL_CENTER to false,
         SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION to true,
         SettingsProvider.KEY_OPTIMIZE_MINI_ICONS to true,
+        SettingsProvider.KEY_COLOR_ONLY_SMALL_FOLDER_ICONS to false,
+        SettingsProvider.KEY_OPTIMIZE_FOLDER_RENDERING to false,
         SettingsProvider.KEY_LEGACY_INTERFACE to false,
         SettingsProvider.KEY_DOCK_ENABLED to true,
         SettingsProvider.KEY_DOCK_AUTO_LENGTH to true,
         SettingsProvider.KEY_DOCK_AUTO_APPEARANCE to true,
         SettingsProvider.KEY_AUTO_FOLDER_TINT to false,
         LogoColor.ENABLED to false,
+        CustomIconTone.ENABLED to false,
+        SettingsProvider.KEY_CUSTOM_FOLDER_TRANSPARENT to false,
+        SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY to false,
         SettingsProvider.KEY_PHOTO_WIDGET_BLUR to false,
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS to false,
         SettingsProvider.KEY_WEATHER_WIDGET_GLASS to false,
@@ -269,6 +290,7 @@ object SettingsDefaults {
         SettingsProvider.KEY_BLUR_RADIUS to 10,
         SettingsProvider.KEY_BLUR_MODE to SettingsProvider.BLUR_MODE_LIVE,
         SettingsProvider.KEY_LIVE_FPS to 60,
+        SettingsProvider.KEY_DOCK_BLUR_FPS to 60,
         SettingsProvider.KEY_APP_OPEN_RESPONSE to 300,
         SettingsProvider.KEY_APP_CLOSE_SPEED to 70,
         SettingsProvider.KEY_APP_GENIE_STRENGTH to 200,
@@ -283,6 +305,11 @@ object SettingsDefaults {
         SettingsProvider.KEY_STROKE_OPACITY to 52,
         SettingsProvider.KEY_SHADOW_OPACITY to 38,
         SettingsProvider.KEY_GRADIENT_OPACITY to 44,
+        CustomIconTone.HUE to 0,
+        CustomIconTone.SATURATION to 0,
+        CustomIconTone.BRIGHTNESS to 100,
+        CustomIconTone.CLEAR_BRIGHTNESS to 100,
+        CustomIconTone.BACKDROP_BRIGHTNESS to 100,
         LogoColor.HUE to 0,
         LogoColor.SATURATION to 0,
         LogoColor.BRIGHTNESS to 100,

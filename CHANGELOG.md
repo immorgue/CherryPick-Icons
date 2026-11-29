@@ -1,5 +1,21 @@
 # Изменения
 
+## v0.3.273 Beta
+
+### Русский
+
+- Живое размытие дока работает при открытии и закрытии приложений. Частота обновления настраивается до 60 FPS.
+- Усилено преломление у краёв виджетов. В настройках виджетов можно включить отдельный профиль Kyant. Обновлена поддержка виджетов погоды.
+- Добавлен редактор размера и смещения логотипов с поиском, групповым сбросом и пресетом сообщества. В Custom можно отдельно настроить цвета фона и логотипа.
+- Добавлены прозрачные мини-иконки Color only с плавным переходом в маленьких папках и экспериментальный переключатель оптимизации папок.
+
+### English
+
+- Live dock blur stays active when apps open and close. The update rate is adjustable up to 60 FPS.
+- Stronger refraction around widget edges, with an optional dedicated Kyant profile. Improved weather widget support.
+- Added a per-app logo size and position editor with search, batch reset, and a community preset. Custom has separate background and logo colors.
+- Added translucent Color only icons with smooth transitions in small folders and an experimental folder optimization toggle.
+
 ## v0.3.255 Beta
 
 ### Русский

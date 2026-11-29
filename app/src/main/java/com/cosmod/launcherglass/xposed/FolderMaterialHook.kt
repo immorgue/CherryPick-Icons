@@ -91,22 +91,59 @@ internal object FolderMaterialHook {
         // canvas belongs to [drawingHost] and may be translated (a CellLayout
         // delegated drawing places the plate at the hovered cell).
         var localDraw=false
+        fun preparePanelContour(view:View) {
+            if(!PrefsHelper.optimizeFolderRendering || !enabled(view) || view.width<=0 || view.height<=0)return
+            val old=Rect(bounds)
+            try {
+                setBounds(0,0,view.width,view.height)
+                val radius=radius(null)
+                updateContour(view,null,null,radius,1,1)
+                val path=cachedPath.takeIf {cachedMask==null && !it.isEmpty}
+                SurfaceMaterial.preparePanelContour(view,bounds,radius,path,cachedMask,
+                    fallback.takeIf {cachedPath.isEmpty},pathFingerprint,FolderSettings.regularStyle())
+            }finally{bounds=old}
+        }
+        private fun radius(native:Any?):Float {
+            val old=fallback?.bounds?.let(::Rect)
+            val outline=Outline()
+            try {fallback?.bounds=bounds;fallback?.getOutline(outline)}finally{if(old!=null)fallback?.bounds=old}
+            return try {native?.let {HookReflection.getFloatField(it,"mRadius")}}catch(_:Throwable){null}
+                ?: outline.radius.coerceAtLeast(0f)
+        }
         override fun draw(canvas:Canvas){
             val host=callback as? View
             val view=drawingHost ?: host?.takeIf {it.background===this || (it as? ImageView)?.drawable===this} ?: source.get() ?: host ?: return
             if(!enabled(source.get())) {fallback?.bounds=bounds;fallback?.draw(canvas);return}
             val native=owner?.get()
-            val old=fallback?.bounds?.let(::Rect)
-            val outline=Outline()
-            try {fallback?.bounds=bounds;fallback?.getOutline(outline)}finally{if(old!=null)fallback?.bounds=old}
-            val radius=try {native?.let {HookReflection.getFloatField(it,"mRadius")}}catch(_:Throwable){null}
-                ?: outline.radius.coerceAtLeast(0f)
+            val radius=radius(native)
             val span=if(native!=null)field(native,"mCreateSpanXY") as? IntArray else null
             val info=source.get()?.tag
             val sx=(try {info?.let {HookReflection.callMethod(it,"getSpanX")} as? Int}catch(_:Throwable){null}) ?: span?.getOrNull(0) ?: 1
             val sy=(try {info?.let {HookReflection.callMethod(it,"getSpanY")} as? Int}catch(_:Throwable){null}) ?: span?.getOrNull(1) ?: 1
             val path=cachedPath
             val long=if(shortcut(source.get()))MultiIconMaterialHook.sharedContour(bounds,radius,sx,sy)else null
+            updateContour(view,native,info,radius,sx,sy,long)
+            if(!logged){logged=true;GlassLogger.i("FolderMaterial","Native shape: radius=$radius, path=${!path.isEmpty}, nativePolicy=${nativePolicy!=null}, alphaMask=${cachedMask!=null}, bounds=$bounds, callback=${callback?.javaClass?.simpleName}")}
+            @Suppress("DEPRECATION")
+            val local=if(localDraw && canvas.isHardwareAccelerated)RectF(bounds).also {canvas.matrix.mapRect(it)}else null
+            val previewSource = source.get()?.takeIf {
+                native != null && !localDraw && sx == sy &&
+                    (view === it || view.javaClass.name.endsWith(".FolderRoundImageView"))
+            }
+            val style=if(shortcut(source.get()))FolderSettings.style() else FolderSettings.regularStyle()
+            if(!SurfaceMaterial.draw(canvas,bounds,view,this,long?.materialRadius ?: radius,if(cachedMask==null)path.takeUnless {it.isEmpty}else null,alpha=opacity,style=style,nativeShape=if(path.isEmpty)fallback else null,nativeMask=cachedMask,pathFingerprint=pathFingerprint,
+                    local=local,fallback=fallback,folderPreviewSource=previewSource,folderPreviewSpan=sx)){
+                val saved=canvas.save()
+                val previous=fallback?.bounds?.let(::Rect)
+                try {
+                    if(cachedMask==null && !path.isEmpty)canvas.clipPath(path)
+                    fallback?.bounds=bounds;fallback?.draw(canvas)
+                }finally{if(previous!=null)fallback?.bounds=previous;canvas.restoreToCount(saved)}
+            }
+        }
+        private fun updateContour(view:View,native:Any?,info:Any?,radius:Float,sx:Int,sy:Int,
+            long:MultiIconMaterialHook.Contour?=null) {
+            val path=cachedPath
             if(cachedBounds!=bounds || cachedRadius!=radius || cachedInfo!==info || cachedSpanX!=sx || cachedSpanY!=sy ||
                 cachedRevision!=geometryRevision || cachedTemplate!==long?.template){
             path.reset()
@@ -136,23 +173,6 @@ internal object FolderMaterialHook {
             }
             cachedBounds.set(bounds);cachedRadius=radius;cachedInfo=info;cachedSpanX=sx;cachedSpanY=sy;cachedRevision=geometryRevision
             cachedTemplate=long?.template
-            }
-            if(!logged){logged=true;GlassLogger.i("FolderMaterial","Native shape: radius=$radius, path=${!path.isEmpty}, nativePolicy=${nativePolicy!=null}, alphaMask=${cachedMask!=null}, bounds=$bounds, callback=${callback?.javaClass?.simpleName}")}
-            @Suppress("DEPRECATION")
-            val local=if(localDraw && canvas.isHardwareAccelerated)RectF(bounds).also {canvas.matrix.mapRect(it)}else null
-            val previewSource = source.get()?.takeIf {
-                native != null && !localDraw && sx == sy &&
-                    (view === it || view.javaClass.name.endsWith(".FolderRoundImageView"))
-            }
-            val style=if(shortcut(source.get()))FolderSettings.style() else FolderSettings.regularStyle()
-            if(!SurfaceMaterial.draw(canvas,bounds,view,this,long?.materialRadius ?: radius,if(cachedMask==null)path.takeUnless {it.isEmpty}else null,alpha=opacity,style=style,nativeShape=if(path.isEmpty)fallback else null,nativeMask=cachedMask,pathFingerprint=pathFingerprint,
-                    local=local,fallback=fallback,folderPreviewSource=previewSource,folderPreviewSpan=sx)){
-                val saved=canvas.save()
-                val previous=fallback?.bounds?.let(::Rect)
-                try {
-                    if(cachedMask==null && !path.isEmpty)canvas.clipPath(path)
-                    fallback?.bounds=bounds;fallback?.draw(canvas)
-                }finally{if(previous!=null)fallback?.bounds=previous;canvas.restoreToCount(saved)}
             }
         }
         override fun setAlpha(alpha:Int){if(opacity!=alpha){opacity=alpha;invalidateSelf()}}
@@ -216,10 +236,12 @@ internal object FolderMaterialHook {
         for((view,original) in panels.strongSnapshot()){
             if(enabled() && view.background !is Material)view.background=Material(WeakReference(view),null,original)
             else if(!enabled() && view.background is Material)view.background=original
+            (view.background as? Material)?.preparePanelContour(view)
             view.invalidate()
         }
     }
     fun install(loader:ClassLoader){
+        FolderMaterialMotion.install(loader)
         val type=HookReflection.findClassIfExists("com.android.launcher3.folder.OplusPreviewBackground",loader) ?: return
         HookReflection.findClassIfExists("com.android.launcher3.folder.FolderRoundImageView",loader)?.let {image ->
             ModuleHooks.hookAllMethods(image,"onDraw",object:HookCallback(){
@@ -345,6 +367,9 @@ internal object FolderMaterialHook {
                     val view=field(param.thisObject,name) as? ImageView ?: continue
                     panels[view]=view.background
                     if(enabled())view.background=Material(WeakReference(view),null,view.background)
+                    view.addOnLayoutChangeListener { panel,l,t,r,b,ol,ot,or,ob ->
+                        if(r-l!=or-ol || b-t!=ob-ot)(panel.background as? Material)?.preparePanelContour(panel)
+                    }
                 }
             }
         })

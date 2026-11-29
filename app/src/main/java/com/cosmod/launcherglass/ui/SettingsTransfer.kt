@@ -78,11 +78,11 @@ internal object SettingsTransfer {
             SettingsProvider.KEY_DOCK_BLUR_HEIGHT -> 50L..200L
             SettingsProvider.KEY_DOCK_BLUR_Y -> -120L..120L
             SettingsProvider.KEY_COLOR_HUE, SettingsProvider.KEY_LIGHT_HUE, SettingsProvider.KEY_DARK_HUE,
-            com.cosmod.launcherglass.util.LogoColor.HUE -> 0L..360L
+            com.cosmod.launcherglass.util.LogoColor.HUE, com.cosmod.launcherglass.util.CustomIconTone.HUE -> 0L..360L
             SettingsProvider.KEY_BLUR_SATURATION, SettingsProvider.KEY_BLUR_VIBRANCY -> 0L..200L
             SettingsProvider.KEY_LIQUID_DISTORTION, SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_DISTORTION -> 0L..300L
             SettingsProvider.KEY_BLUR_RADIUS -> 0L..50L
-            SettingsProvider.KEY_LIVE_FPS -> 1L..60L
+            SettingsProvider.KEY_LIVE_FPS, SettingsProvider.KEY_DOCK_BLUR_FPS -> 1L..60L
             SettingsProvider.KEY_SWIPE_FPS -> 1L..120L
             SettingsProvider.KEY_DOCK_SIDE_PADDING, SettingsProvider.KEY_DOCK_VERTICAL_PADDING -> 0L..SettingsProvider.DOCK_PADDING_MAX.toLong()
             SettingsProvider.KEY_BLUR_STYLE -> 0L..SettingsProvider.BLUR_STYLE_KYANT.toLong()
@@ -94,7 +94,10 @@ internal object SettingsTransfer {
 
     fun apply(prefs: SharedPreferences, values: Map<String, Any>) {
         val editor = prefs.edit()
-        val migrated = SettingsDefaults.migrateWidgetSwitches(values)
+        val tone = com.cosmod.launcherglass.util.CustomIconTone
+        val migrated = SettingsDefaults.migrateWidgetSwitches(values).let {
+            if (tone.ENABLED !in it && tone.glyphKeys.any(it::containsKey)) it + (tone.ENABLED to true) else it
+        }
         // Complete replacement of portable settings; retain local state and migration markers.
         for ((key, default) in defaults) {
             val value = migrated[key] ?: if (optionalScoped(key)) null else default

@@ -13,6 +13,8 @@ import com.cosmod.launcherglass.util.LiveBlurEngine
 import com.cosmod.launcherglass.util.WallpaperHelper
 
 object PrefsHelper {
+    @Volatile internal var iconLogoOverrides = emptyMap<String,com.cosmod.launcherglass.util.IconLogoOverrides.Placement>()
+        private set
     @Volatile private var settingsSnapshot:android.os.Bundle?=null
     internal fun settingsSnapshot()=settingsSnapshot?.let {android.os.Bundle(it)}
     @Volatile var limitClosingBlur=true
@@ -39,6 +41,8 @@ object PrefsHelper {
     @Volatile var disableEdgeOptimization=SettingsDefaults.boolean(SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION)
         private set
     @Volatile var optimizeMiniIcons=SettingsDefaults.boolean(SettingsProvider.KEY_OPTIMIZE_MINI_ICONS)
+    @Volatile var colorOnlySmallFolderIcons=false
+    @Volatile var optimizeFolderRendering=false
         private set
     @Volatile var dockEnabled=false
         private set
@@ -55,10 +59,13 @@ object PrefsHelper {
     /** Transparency (0..100 %) of the tinted picture of plate-less icons; adjustable in developer mode. */
     @Volatile var artworkTransparency=SettingsDefaults.integer(SettingsProvider.KEY_ARTWORK_TRANSPARENCY)
     @Volatile var artworkDetection=false
-        private set
+        internal set
     @Volatile var folderBlurEnabled: Boolean = SettingsDefaults.boolean(SettingsProvider.KEY_FOLDER_BLUR_ENABLED)
     @Volatile var folderIconsBlurEnabled=true
     @Volatile var photoWidgetBlur=false
+    @Volatile internal var matchWidgetIconOpacity = false
+    @Volatile internal var widgetKyant:KyantOptics? = null
+        private set
     @Volatile internal var clockWidget = WidgetGlassOptions(false, SettingsDefaults.integer(SettingsProvider.KEY_CLOCK_WIDGET_OPACITY))
     @Volatile internal var weatherWidget = WidgetGlassOptions(false, SettingsDefaults.integer(SettingsProvider.KEY_WEATHER_WIDGET_OPACITY))
     internal val widgetGlassEnabled get() = photoWidgetBlur || clockWidget.enabled || weatherWidget.enabled
@@ -87,7 +94,8 @@ object PrefsHelper {
     @Volatile var kyant=KyantOptics.read()
     @Volatile var swipeFps=SettingsDefaults.integer(SettingsProvider.KEY_SWIPE_FPS)
     @Volatile var liveFps: Int = SettingsDefaults.integer(SettingsProvider.KEY_LIVE_FPS)
-    /** Event-driven dock refresh and frame-aligned material sampling (developer comparison switch). */
+    @Volatile var dockLiveBlur=SettingsDefaults.boolean(SettingsProvider.KEY_DOCK_LIVE_BLUR)
+    @Volatile var dockBlurFps=SettingsDefaults.integer(SettingsProvider.KEY_DOCK_BLUR_FPS)
     @Volatile var staticAnimationBlur=false
     @Volatile var sceneDragBackdrop=false
     @Volatile var idlePause: Boolean = SettingsDefaults.boolean(SettingsProvider.KEY_IDLE_PAUSE)
@@ -122,10 +130,15 @@ object PrefsHelper {
         })
     }
 
-    internal fun backdropFilter(vibrancy:Int,palette:com.cosmod.launcherglass.util.IconPalette,useAutoPreset:Boolean=true):android.graphics.ColorMatrixColorFilter? {
+    internal fun backdropFilter(vibrancy:Int,palette:com.cosmod.launcherglass.util.IconPalette,useAutoPreset:Boolean=true,
+        useIconClearBrightness:Boolean=true):android.graphics.ColorMatrixColorFilter? {
         if(useAutoPreset && palette.autoDark)when(palette.autoLook){
             com.cosmod.launcherglass.util.AutoIconStyle.CLEAR -> return clearDarkBackdrop
             com.cosmod.launcherglass.util.AutoIconStyle.TINTED -> return null
+        }
+        if (useIconClearBrightness && palette.custom && palette.clear && palette.autoLook < 0 && palette.clearBackdropBrightness < 100) {
+            val scale = com.cosmod.launcherglass.util.CustomIconTone.backdropScale(palette.clearBackdropBrightness)
+            return android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(scale, scale, scale, 1f) })
         }
         val colorize=palette.custom && !palette.clear
         return if (!colorize || vibrancy>=100) null else {
@@ -224,6 +237,11 @@ object PrefsHelper {
         appearanceOnly: Boolean = false) {
         try {
             settingsSnapshot=android.os.Bundle(bundle)
+            val iconLogoKey=com.cosmod.launcherglass.util.IconLogoOverrides.KEY
+            val newIconLogoOverrides=com.cosmod.launcherglass.util.IconLogoOverrides.read(bundle.getString(iconLogoKey)
+                ?.split('\n').orEmpty())
+            val iconLogosChanged=newIconLogoOverrides!=iconLogoOverrides
+            iconLogoOverrides=newIconLogoOverrides
 
             val featureChanged=FeaturePolicy.load(bundle)
             DesktopGeometry.load(bundle)
@@ -246,6 +264,8 @@ object PrefsHelper {
             val newClockWidget = WidgetGlassOptions.read(WidgetKind.CLOCK, bundle, FeaturePolicy.desktop)
             val newWeatherWidget = WidgetGlassOptions.read(WidgetKind.WEATHER, bundle, FeaturePolicy.desktop)
             val newPhotoWidgetOpacity=bundle.getInt(SettingsProvider.KEY_PHOTO_WIDGET_OPACITY,55).coerceIn(0,100)
+            val newMatchWidgetOpacity=bundle.getBoolean(SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY)
+            val newWidgetKyant=WidgetGlassSettings.kyantOverride(bundle)
             val newPhotoWidgetTint=bundle.getBoolean(SettingsProvider.KEY_PHOTO_WIDGET_TINT,false)
             val newPhotoWidgetWhiteOpaque=bundle.getBoolean(SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE,false)
             val developer=bundle.getBoolean(SettingsProvider.KEY_DEVELOPER_MODE,false)
@@ -267,11 +287,15 @@ object PrefsHelper {
             val newSwipeLead=bundle.getBoolean(SettingsProvider.KEY_SWIPE_LEAD,SettingsDefaults.boolean(SettingsProvider.KEY_SWIPE_LEAD))
             val newDisableEdgeOptimization=bundle.getBoolean(SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION,SettingsDefaults.boolean(SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION))
             val newOptimizeMiniIcons=bundle.getBoolean(SettingsProvider.KEY_OPTIMIZE_MINI_ICONS,SettingsDefaults.boolean(SettingsProvider.KEY_OPTIMIZE_MINI_ICONS))
+            val newColorOnlySmallFolderIcons=bundle.getBoolean(SettingsProvider.KEY_COLOR_ONLY_SMALL_FOLDER_ICONS)
             val defaultArtwork=SettingsDefaults.integer(SettingsProvider.KEY_ARTWORK_TRANSPARENCY)
             val newArtworkTransparency=if(developer)bundle.getInt(SettingsProvider.KEY_ARTWORK_TRANSPARENCY,defaultArtwork).coerceIn(0,100) else defaultArtwork
             val artworkChanged=newArtworkTransparency!=artworkTransparency || developer!=artworkDetection
             if(developer!=artworkDetection)IconBitmapProcessor.clearCache()
             val newDockEnabled=FeaturePolicy.desktop && bundle.getBoolean(SettingsProvider.KEY_DOCK_ENABLED,false)
+            val newDockLiveBlur=bundle.getBoolean(SettingsProvider.KEY_DOCK_LIVE_BLUR,SettingsDefaults.boolean(SettingsProvider.KEY_DOCK_LIVE_BLUR))
+            val newDockBlurFps=bundle.getInt(SettingsProvider.KEY_DOCK_BLUR_FPS,SettingsDefaults.integer(SettingsProvider.KEY_DOCK_BLUR_FPS)).coerceIn(1,60)
+            val dockLiveChanged=newDockLiveBlur!=dockLiveBlur || newDockBlurFps!=dockBlurFps
             val wasDockEnabled=dockEnabled
             fun dockValue(key:String,max:Int)=bundle.getInt(key,SettingsDefaults.integer(key)).coerceIn(0,max)
             val newDockSide=dockValue(SettingsProvider.KEY_DOCK_SIDE_PADDING,SettingsProvider.DOCK_PADDING_MAX)
@@ -287,7 +311,8 @@ object PrefsHelper {
             val widgetChanged=newPhotoWidgetBlur!=photoWidgetBlur || newPhotoWidgetOpacity!=photoWidgetOpacity || newPhotoWidgetTint!=photoWidgetTint ||
                 newPhotoWidgetWhiteOpaque!=photoWidgetWhiteOpaque ||
                 newPhotoWidgetWidth!=photoWidgetLiquidWidth || newPhotoWidgetDistortion!=photoWidgetLiquidDistortion ||
-                newClockWidget != clockWidget || newWeatherWidget != weatherWidget
+                newClockWidget != clockWidget || newWeatherWidget != weatherWidget || newMatchWidgetOpacity != matchWidgetIconOpacity ||
+                newWidgetKyant != widgetKyant
             val newBlurRadius = if(autoAppearance)AutoIconStyle.blurRadius(bundle) else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
                 bundle.getInt(SettingsProvider.KEY_BLUR_RADIUS, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_RADIUS)).coerceIn(0,50) else 0
             val newBlurMode = bundle.getInt(SettingsProvider.KEY_BLUR_MODE, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_MODE))
@@ -348,6 +373,7 @@ object PrefsHelper {
                 bundle.getInt(colorKeys[1], SettingsDefaults.integer(colorKeys[1])),
                 if (clearIcons) bundle.getInt(SettingsProvider.KEY_CLEAR_BRIGHTNESS, SettingsDefaults.integer(SettingsProvider.KEY_CLEAR_BRIGHTNESS))
                 else bundle.getInt(colorKeys[2], SettingsDefaults.integer(colorKeys[2])), darkIcons, clearIcons))
+                .let { com.cosmod.launcherglass.util.CustomIconTone.apply(it, bundle) }
                 .copy(logoOverride = com.cosmod.launcherglass.util.LogoColor.read(bundle))
             if (newPalette.autoLook >= 0) newBgOpacity = com.cosmod.launcherglass.util.AutoIconStyle.opacity(newPalette.autoLook, newPalette.autoDark)
             val newBlurVibrancy=if(autoAppearance)100 else if(toneEnabled)bundle.getInt(SettingsProvider.KEY_BLUR_VIBRANCY,0).coerceIn(0,200)else 0
@@ -377,7 +403,7 @@ object PrefsHelper {
                 newGradientOpacity != gradientOpacity || newGlyphBottomShade != glyphBottomShade || glyphOutlineChanged || paletteChanged ||
                 blurColorsChanged || blurStyleChanged || geometryChanged || vibrancyChanged || widgetChanged ||
                 newSwipeLead!=swipeLead || newSmoothSwipeLead!=smoothSwipeLead || newDisableEdgeOptimization!=disableEdgeOptimization ||
-                newOptimizeMiniIcons!=optimizeMiniIcons || artworkChanged
+                newOptimizeMiniIcons!=optimizeMiniIcons || newColorOnlySmallFolderIcons!=colorOnlySmallFolderIcons || artworkChanged
 
             if (blurColorsChanged || paletteChanged || vibrancyChanged) {
                 blurSaturation = newBlurSaturation
@@ -409,6 +435,8 @@ object PrefsHelper {
             swipeLead=newSwipeLead
             disableEdgeOptimization=newDisableEdgeOptimization
             optimizeMiniIcons=newOptimizeMiniIcons
+            colorOnlySmallFolderIcons=newColorOnlySmallFolderIcons
+            optimizeFolderRendering=bundle.getBoolean(SettingsProvider.KEY_OPTIMIZE_FOLDER_RENDERING)
             artworkTransparency=newArtworkTransparency;artworkDetection=developer
             dockBlurY=newDockY;dockBlurHeight=newDockHeight;dockEnabled=newDockEnabled;dockSidePadding=newDockSide;dockVerticalPadding=newDockVertical;dockRadius=newDockRadius
             dockAutoLength=newDockAutoLength
@@ -417,6 +445,8 @@ object PrefsHelper {
             drawerBlurEnabled = newDrawerBlurEnabled
             photoWidgetBlur=newPhotoWidgetBlur;photoWidgetOpacity=newPhotoWidgetOpacity;photoWidgetTint=newPhotoWidgetTint
             photoWidgetWhiteOpaque=newPhotoWidgetWhiteOpaque
+            matchWidgetIconOpacity=newMatchWidgetOpacity
+            widgetKyant=newWidgetKyant
             clockWidget = newClockWidget; weatherWidget = newWeatherWidget
             photoWidgetLiquidWidth=newPhotoWidgetWidth;photoWidgetLiquidDistortion=newPhotoWidgetDistortion
             blurRadius = newBlurRadius
@@ -425,6 +455,8 @@ object PrefsHelper {
             blurVibrancy=newBlurVibrancy
             blurQuality=newBlurQuality;liquidWidth=newLiquidWidth;liquidDistortion=newLiquidDistortion
             liveFps = newLiveFps.coerceIn(1,60)
+            dockLiveBlur=newDockLiveBlur
+            dockBlurFps=newDockBlurFps
             swipeFps=bundle.getInt(SettingsProvider.KEY_SWIPE_FPS,SettingsDefaults.integer(SettingsProvider.KEY_SWIPE_FPS)).coerceIn(1,120)
             kyant=newKyant
             idlePause = newIdlePause
@@ -452,7 +484,7 @@ object PrefsHelper {
             if (paletteChanged || artworkChanged) {
                 DynamicIconForeground.clear()
             }
-            if (materialChanged || folderChanged || featureChanged) {
+            if (materialChanged || folderChanged || featureChanged || iconLogosChanged) {
                 IconGlassHook.invalidateShaders()
                 IconGlassHook.invalidateActiveIcons()
             }
@@ -474,7 +506,7 @@ object PrefsHelper {
             LiftedBackdrop.onSettingsChanged()
             MultiIconMaterialHook.onSettingsChanged()
             PhotoWidgetMaterial.onSettingsChanged()
-            if(dockChanged || dockSettingsChanged || masterChanged || backendChanged ||
+            if(dockChanged || dockLiveChanged || dockSettingsChanged || masterChanged || backendChanged ||
                 (materialChanged && !DockSettings.auto))DockMaterial.onSettingsChanged()
             if(!enabled){
                 IconGlassHook.onModuleDisabled()

@@ -12,6 +12,7 @@ internal object SettingsReset {
             editor.putBoolean(key,SettingsDefaults.boolean(key))
         }
         editor.remove("ui_language")
+        editor.remove(com.cosmod.launcherglass.util.IconLogoOverrides.KEY)
         check(editor.commit()) { "Could not reset app preferences" }
     }
 }

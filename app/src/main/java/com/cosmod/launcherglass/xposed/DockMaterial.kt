@@ -70,6 +70,16 @@ internal object DockMaterial {
 
     fun enabled()=PrefsHelper.enabled && PrefsHelper.dockEnabled &&
         (PrefsHelper.blurEnabled || DockSettings.hasOwnAppearance)
+    fun liveBlurEnabled()=enabled() && PrefsHelper.dockLiveBlur && DockSettings.style().needsBackdrop
+
+    fun requestWallpaperFrame(){
+        if(LiveBlurEngine.isWorkspaceBlurSuspended)return
+        for(view in docks.keys.weakSnapshot())if(view.isAttachedToWindow && view.isShown)view.postInvalidateOnAnimation()
+    }
+    fun requestSample(view:View){
+        docks[view]?.layer?.invalidate()
+        view.invalidate()
+    }
 
     fun install(loader:ClassLoader){
         DockLayer.install()
@@ -245,11 +255,11 @@ internal object DockMaterial {
             val v=weak.get()
             if(v!=null && v.isShown && enabled() && !LiveBlurEngine.isWorkspaceBlurSuspended)try {
                 // Cheap exit: nothing the dock draws changed this frame.
-                val stamp=WallpaperHelper.stamp()
+                val stamp=WallpaperHelper.dockStamp()
+                val live=liveBlurEnabled()
                 if(stamp==dock.stamp && layoutRevision==dock.layout && dock.animator==null &&
-                    !LiveBlurEngine.hasRecentMotion)return@OnPreDrawListener true
+                    !LiveBlurEngine.hasRecentMotion && !(live && LiveBlurEngine.isDockFlightActive))return@OnPreDrawListener true
                 dock.stamp=stamp;dock.layout=layoutRevision
-                val live=WallpaperHelper.isLiveWallpaper(v.context)
                 val values=if(live){
                     val matrix=Matrix();HookReflection.callMethod(v,"transformMatrixToGlobal",matrix)
                     FloatArray(9).also {matrix.getValues(it)}.toList()
@@ -258,7 +268,7 @@ internal object DockMaterial {
                 val geometry=geometry(v)
                 updatePresence(v,dock,geometry!=null)
                 val signature=listOf(values,System.identityHashCode(wall),wall?.generationId,
-                    if(live)LiveBlurEngine.wallpaperScrollRatio else 0f,rowAlpha(v),DockSettings.style(),geometry)
+                    if(live)WallpaperHelper.dockScrollRatio else 0f,rowAlpha(v),DockSettings.style(),geometry)
                 if(signature!=dock.signature){
                     dock.signature=signature
                     dock.layer?.invalidate()

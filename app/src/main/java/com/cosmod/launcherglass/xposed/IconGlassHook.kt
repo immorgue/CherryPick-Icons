@@ -31,6 +31,19 @@ object IconGlassHook {
     private val previewSizeLogs=HashSet<String>()
     private val previewPages=WeakHashMap<Drawable,PreviewPagePose>()
     private val returnedPreviewOwners=WeakHashMap<View,Boolean>()
+    private val logoPackages=java.util.Collections.synchronizedMap(WeakHashMap<Drawable,String>())
+    private fun rememberLogoPackage(drawable:Drawable,item:Any?){
+        val name=item?.let(SpecialIconSupport::appPackage).orEmpty()
+        if(name.isNotEmpty())logoPackages[drawable]=name
+    }
+    internal fun logoPlacement(drawable:Drawable,owner:View?=null):com.cosmod.launcherglass.util.IconLogoOverrides.Placement? {
+        val overrides=PrefsHelper.iconLogoOverrides
+        if(overrides.isEmpty())return null
+        val view=owner ?: host(drawable)
+        val name=if(folderPreview.get()==true)logoPackages[drawable]
+            else view?.tag?.let(SpecialIconSupport::appPackage)?.takeIf {it.isNotEmpty()}
+        return (name ?: logoPackages[drawable] ?: SpecialIconSupport.packageOf(drawable))?.let(overrides::get)
+    }
     private fun bindPreviewItem(params:Any,owner:View?,depth:Int=0){
         if(depth>3)return
         val item=NativeIconAccess.field(params,"item")
@@ -39,6 +52,7 @@ object IconGlassHook {
         if(container){
             bindPreviewContainer(drawable!!,owner,depth+1)
         }
+        if(!container && item!=null && drawable!=null)rememberLogoPackage(drawable,item)
         if(!container && item!=null && drawable!=null && SpecialIconSupport.bind(drawable,item,{recording.get()==true}) {icon,canvas -> drawMaterial(icon,canvas,icon.bounds)}){
             if(owner!=null){hosts[drawable]=WeakReference(owner);registerLiveView(owner)}
         }
@@ -71,6 +85,21 @@ object IconGlassHook {
     private var idleRestorations=0
     private var idleFrameRequests=0
     private var idleDeferredSamples=0
+    private data class FolderSweep(val wallpaper:Long,val revision:Long,val at:Long)
+    private val folderSweeps=WeakHashMap<View,FolderSweep>()
+
+    private fun allowSampleSweep(root:View,now:Long):Boolean {
+        if(!PrefsHelper.optimizeFolderRendering || !FolderMaterialMotion.isSettled(root) ||
+            LiveBlurEngine.hasRecentMotion || LiveBlurEngine.isEditing || LiveBlurEngine.isWorkspaceScrolling){
+            folderSweeps.remove(root)
+            return true
+        }
+        val wallpaper=WallpaperHelper.stamp()
+        val previous=folderSweeps[root]
+        if(previous!=null && previous.wallpaper==wallpaper && previous.revision==revision && now-previous.at<100L)return false
+        folderSweeps[root]=FolderSweep(wallpaper,revision,now)
+        return true
+    }
     internal fun noteDeferredSampleFrame(){if(!LiveBlurEngine.isMoving)idleDeferredSamples++}
     private fun reportIdleFrame(recovered:Int) {
         if(LiveBlurEngine.isMoving || !LiveBlurEngine.isResumed){
@@ -116,7 +145,8 @@ object IconGlassHook {
             if(current!=null && PrefsHelper.enabled && PrefsHelper.backdropEnabled &&
                 PrefsHelper.blurMode==com.cosmod.launcherglass.ui.SettingsProvider.BLUR_MODE_LIVE &&
                 current.isShown && (!LiveBlurEngine.isAppLaunchInProgress || NativeSurfaceLive.active) &&
-                (!NativeSurfaceLive.hasStaticFlight || LiveBlurEngine.isWorkspaceScrolling || LiveBlurEngine.isEditing)) {
+                (!NativeSurfaceLive.hasStaticFlight || LiveBlurEngine.isWorkspaceScrolling || LiveBlurEngine.isEditing) &&
+                allowSampleSweep(current,android.os.SystemClock.uptimeMillis())) {
                 // Animation/scroll transforms are final now; sample the same
                 // position that this frame will present, not the previous tick.
                 android.os.Trace.beginSection("CherryPick.sampleBeforeDraw")
@@ -138,6 +168,7 @@ object IconGlassHook {
             root.invalidate()
         }
         liveRoots.clear()
+        folderSweeps.clear()
         for(reference in registeredViews())reference.get()?.invalidate()
         liveViews.clear();liveSnapshot=emptyList();liveSnapshotDirty=true
         ForeignDraw.reset()
@@ -159,8 +190,10 @@ object IconGlassHook {
     }
     fun requestLiveFrame(){
         if(!LiveBlurEngine.isMoving)idleFrameRequests++
+        if(Looper.myLooper()==Looper.getMainLooper())folderSweeps.clear()
         liveRoots.keys.weakSnapshot().filter {it.isAttachedToWindow && it.isShown}.forEach {it.postInvalidateOnAnimation()}
     }
+    internal fun allowDeferredSample(root:View){folderSweeps.remove(root)}
     private val anchors=WeakHashMap<Bitmap,Anchor>()
     private val viewAnchors=WeakHashMap<View,Anchor>()
     private val nativeDrawables=WeakHashMap<Drawable,Boolean>()
@@ -453,7 +486,43 @@ object IconGlassHook {
         if(a==null)return RectF(0f,0f,bitmap.width.toFloat(),bitmap.height.toFloat())
         return WallpaperFootprint.source(bitmap,a.screenW,a.screenH,RectF(a.x,a.y,a.x+a.iconW,a.y+a.iconH))
     }
-    private fun render(canvas:Canvas,bounds:Rect,parts:ProcessedIcon,a:Anchor?,wallpaper:Bitmap?,binding:IconMaterialRenderer.Binding?=null) {
+
+    internal fun editorPreview(packageName: String): LauncherIconPreview.Sample? {
+        if (!PrefsHelper.enabled || !FeaturePolicy.icons) return null
+        val candidates = hosts.entries.mapNotNull { (icon, reference) ->
+            val view = reference.get()?.takeIf { it.isAttachedToWindow } ?: return@mapNotNull null
+            val name = view.tag?.let(SpecialIconSupport::appPackage)?.takeIf { it.isNotEmpty() }
+                ?: logoPackages[icon] ?: SpecialIconSupport.packageOf(icon)
+            if (name != packageName || SpecialIconSupport.isContainer(icon)) return@mapNotNull null
+            val position = viewAnchors[view] ?: anchor(view, icon.bounds)
+            Triple(icon, position, view.isShown)
+        }.sortedBy { (_, position, shown) -> (if (shown) 0 else 4) + when {
+            position.drawer -> 2
+            position.folder -> 1
+            else -> 0
+        } }
+        for ((icon, position) in candidates) {
+            val parts = Oxygen16IconSupport.snapshotParts(icon) ?: cachedLayers(icon) ?: continue
+            fun scaled(bitmap: Bitmap): Bitmap {
+                val readable = if (bitmap.config == Bitmap.Config.HARDWARE)
+                    bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: error("Cannot read launcher icon") else bitmap
+                val scale = minOf(1f, LauncherIconPreview.MAX_SIDE.toFloat() / maxOf(readable.width, readable.height))
+                return Bitmap.createScaledBitmap(readable, (readable.width * scale).toInt().coerceAtLeast(1),
+                    (readable.height * scale).toInt().coerceAtLeast(1), true)
+            }
+            val source = if (position.drawer || position.folder || position.screenW <= 0 || position.screenH <= 0) null
+                else RectF((position.x / position.screenW).coerceIn(0f, 1f),
+                    (position.y / position.screenH).coerceIn(0f, 1f),
+                    ((position.x + position.iconW) / position.screenW).coerceIn(0f, 1f),
+                    ((position.y + position.iconH) / position.screenH).coerceIn(0f, 1f)).takeUnless { it.isEmpty }
+            return LauncherIconPreview.Sample(parts.copy(glyphBitmap = scaled(parts.glyphBitmap),
+                plateMaskBitmap = scaled(parts.plateMaskBitmap), artwork = null), source)
+        }
+        return null
+    }
+
+    private fun render(canvas:Canvas,bounds:Rect,parts:ProcessedIcon,a:Anchor?,wallpaper:Bitmap?,
+        binding:IconMaterialRenderer.Binding?=null,glassMix:Float=1f) {
         // The native surface can be screen-wide. Reuse the desktop material
         // texture and let the GPU scale it, instead of rebuilding all effects
         // into a 1200px CPU bitmap for every new native drawable.
@@ -466,10 +535,10 @@ object IconGlassHook {
             val save=canvas.save()
             canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
             canvas.scale(bounds.width().toFloat()/width,bounds.height().toFloat()/height)
-            try {render(canvas,Rect(0,0,width,height),parts,a,wallpaper,binding)}finally{canvas.restoreToCount(save)}
+            try {render(canvas,Rect(0,0,width,height),parts,a,wallpaper,binding,glassMix)}finally{canvas.restoreToCount(save)}
             return
         }
-        val compatible=wallpaper?.takeUnless {it.isRecycled}?.let {
+        val compatible=wallpaper?.takeUnless {glassMix<=0f || it.isRecycled}?.let {
             WallpaperHelper.forCanvas(it,canvas)
         }
         val plateMask=parts.plateMaskBitmap
@@ -480,10 +549,37 @@ object IconGlassHook {
         val source=compatible?.let {sourceRect(it,a,footprint)}
         val plateColor=if(compatible!=null)PrefsHelper.plateColor(parts.bgColor)else parts.bgColor
         val plateOpacity=if(PrefsHelper.colorOnly)100 else PrefsHelper.bgOpacity
-        val style=GlassStyle.icons().copy(extendedLens=width!=height)
+        val baseStyle=GlassStyle.icons().copy(extendedLens=width!=height)
+        fun drawFlat(){
+            val flatStyle=baseStyle.copy(liquid=false,radius=0,colorOnly=true,kyant=null)
+            IconMaterialRenderer.drawIcon(canvas,bounds,parts,PrefsHelper.plateColor(parts.bgColor),60,
+                null,null,style=flatStyle)
+        }
+        if(glassMix<=0f){drawFlat();return}
+        val blend=glassMix<1f
+        val layerBounds=if(blend)RectF(bounds)else null
+        val mixedLayer=if(blend)canvas.saveLayer(layerBounds,null)else -1
+        if(blend){
+            val tintLayer=canvas.saveLayerAlpha(layerBounds,((1f-glassMix)*255f).toInt())
+            try {drawFlat()}finally{canvas.restoreToCount(tintLayer)}
+        }
+        val glassLayer=if(blend)canvas.saveLayer(layerBounds,Paint().apply {
+            alpha=(glassMix*255f).toInt()
+            blendMode=BlendMode.PLUS
+        })else -1
         if(binding==null && compatible!=null && source!=null)
-            NativeSurfaceLive.rememberFlightBackdrop(compatible,source,plateMask,style)
-        IconMaterialRenderer.drawIcon(canvas,bounds,parts,plateColor,plateOpacity,compatible,source,binding,style)
+            NativeSurfaceLive.rememberFlightBackdrop(compatible,source,plateMask,baseStyle)
+        try {
+            IconMaterialRenderer.drawIcon(canvas,bounds,parts,plateColor,plateOpacity,compatible,source,binding,baseStyle)
+        }finally {
+            if(blend){
+                canvas.restoreToCount(glassLayer)
+                canvas.restoreToCount(mixedLayer)
+            }
+        }
+    }
+    private fun flatFolderPreview(owner:View?,mini:Boolean):Boolean {
+        return mini && PrefsHelper.colorOnlySmallFolderIcons && owner!=null && FolderMaterialMotion.isSmallIcon(owner)
     }
     private fun wallpaper(a:Anchor?):Bitmap? {
         if(!PrefsHelper.iconBackdropEnabled)return null
@@ -497,7 +593,8 @@ object IconGlassHook {
             GlassLogger.i("MaterialEngine","No material layers for animation: ${original.javaClass.name}, raw=${raw(original)?.width}")
             return null
         }
-        val parts=if(backgroundOnly)complete.copy(glyphBitmap=Bitmap.createBitmap(complete.glyphBitmap.width,complete.glyphBitmap.height,Bitmap.Config.ARGB_8888))else complete
+        val parts=if(backgroundOnly)complete.copy(glyphBitmap=Bitmap.createBitmap(complete.glyphBitmap.width,complete.glyphBitmap.height,Bitmap.Config.ARGB_8888))
+            else IconLogoTransform.apply(complete,logoPlacement(original,explicitHost))
         val bitmap=raw(original)
         val owner=explicitHost ?: host(original)
         val bounds=Rect(0,0,bitmap?.width ?: 210,bitmap?.height ?: 210)
@@ -578,18 +675,28 @@ object IconGlassHook {
                 val sourceIcon=surfaceSource?.let {try {HookReflection.callMethod(it,"getIcon") as? Drawable}catch(_:Throwable){null}} ?: identity
                 if(SpecialIconSupport.isContainer(sourceIcon))return false
                 val nativeParts=cachedLayers(sourceIcon) ?: return false
+                val capturingDrag=surfaceSource==null && DragPreviewMaterial.captures(canvas)
+                val preview=folderPreview.get()==true || owner?.javaClass?.name?.endsWith("FolderIcon")==true
+                @Suppress("DEPRECATION")
+                val localRect=if(surfaceSource==null && (canvas.isHardwareAccelerated || capturingDrag ||
+                        (preview && PrefsHelper.colorOnlySmallFolderIcons))){
+                    val local=PreviewCoordinates.matrix(canvas,previewCanvas.get(),previewTransform.get())
+                    RectF(bounds).apply {local.mapRect(this)}
+                }else null
+                val mini=localRect!=null && MiniIconRefresh.isMini(preview,localRect.width(),localRect.height(),bounds.width(),bounds.height())
+                val flatMini=flatFolderPreview(owner,mini)
+                val glassMix=if(flatMini)0f else FolderMaterialMotion.glassMix(owner)
+                if(flatMini)GlassLogger.animationLimited("MaterialEngine","color-only-small-preview"){
+                    "Small-folder miniature uses Color only"
+                }
                 // Native drag preview Picture: leave this plate's footprint
                 // empty and draw the same live material inside the DragView.
-                if(surfaceSource==null && DragPreviewMaterial.captures(canvas)){
-                    @Suppress("DEPRECATION")
-                    val local=PreviewCoordinates.matrix(canvas,previewCanvas.get(),previewTransform.get())
-                    val rect=RectF(bounds);local.mapRect(rect)
-                    val preview=folderPreview.get()==true || owner?.javaClass?.name?.contains("FolderIcon")==true
-                    val mini=MiniIconRefresh.isMini(preview,rect.width(),rect.height(),bounds.width(),bounds.height())
+                if(capturingDrag){
                     if(DragPreviewMaterial.captureIcon(canvas,sourceIcon,bounds,owner,drawable.alpha,mini,nativeParts.plateMaskBitmap))return true
                 }
                 val gpuDynamic=PrefsHelper.gpuEffects && SpecialIconSupport.dynamic(sourceIcon) && android.os.Build.VERSION.SDK_INT>=33 && canvas.isHardwareAccelerated && surfaceSource==null
-                val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts)else nativeParts
+                val placement=logoPlacement(sourceIcon,owner)
+                val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts)else IconLogoTransform.apply(nativeParts,placement)
                 val bitmap=raw(sourceIcon)
                 val saved=bitmap?.let {anchors[it]}
                 val displayed=owner?.let(::displayedIconBounds)
@@ -606,40 +713,40 @@ object IconGlassHook {
                 if(LiveBlurEngine.isWorkspaceScrolling && scrollDrawLogs++<24)
                     GlassLogger.i("MaterialEngine","Scroll sample: host=${owner?.javaClass?.simpleName}, anchor=$a")
                 val materialBounds=Rect(bounds)
-                if(surfaceSource==null && a!=null)NativeSurfaceLive.prewarm(parts.plateMaskBitmap.width,a.screenW,owner?.rootView?.javaClass)
+                if(!flatMini && surfaceSource==null && a!=null)
+                    NativeSurfaceLive.prewarm(parts.plateMaskBitmap.width,a.screenW,owner?.rootView?.javaClass)
                 val materialAlpha=drawable.alpha
-                val retainedWallpaper=wallpaper(a)
+                val retainedWallpaper=if(flatMini)null else wallpaper(a)
                 if(!PrefsHelper.colorOnly && NativeSurfaceLive.capture(canvas,parts.plateMaskBitmap.width,parts.plateMaskBitmap.height) { target ->
                     val layer=if(materialAlpha<255)target.saveLayerAlpha(RectF(materialBounds),materialAlpha)else target.save()
                     val rect=NativeSurfaceLive.sampleBounds(materialBounds)
                     val sample=if(rect!=null && a!=null)a.copy(x=rect.left,y=rect.top,iconW=rect.width(),iconH=rect.height())else a
-                    val image=wallpaper(sample)?.takeUnless {it.isRecycled} ?: retainedWallpaper?.takeUnless {it.isRecycled}
-                    try {render(target,materialBounds,parts,sample,image)}finally{target.restoreToCount(layer)}
+                    val image=if(flatMini)null else wallpaper(sample)?.takeUnless {it.isRecycled}
+                        ?: retainedWallpaper?.takeUnless {it.isRecycled}
+                    try {render(target,materialBounds,parts,sample,image,glassMix=glassMix)}finally{target.restoreToCount(layer)}
                 }){
                     // A cluster scene captures the plate as a live recipe;
                     // its native GPU-only clock/calendar artwork stays in
                     // the separate adornment layer, with no software redraw.
-                    if(gpuDynamic && bitmap!=null)DynamicIconForeground.draw(sourceIcon,canvas,bounds,nativeParts.bgColor,bitmap,reuse=true){target ->
+                    if(gpuDynamic && bitmap!=null)DynamicIconForeground.draw(sourceIcon,canvas,bounds,nativeParts.bgColor,bitmap,
+                        reuse=true,placement=placement,mask=nativeParts.plateMaskBitmap){target ->
                         val prior=recording.get();recording.set(true)
                         try {sourceIcon.draw(target)}finally{recording.set(prior)}
                     }
                     return true
                 }
-                @Suppress("DEPRECATION")
-                val binding=if(surfaceSource==null && owner!=null && a!=null && canvas.isHardwareAccelerated){
-                    val local=PreviewCoordinates.matrix(canvas,previewCanvas.get(),previewTransform.get())
-                    val rect=RectF(bounds);local.mapRect(rect)
-                    val preview=folderPreview.get()==true || owner.javaClass.name.contains("FolderIcon")
-                    val mini=MiniIconRefresh.isMini(preview,rect.width(),rect.height(),bounds.width(),bounds.height())
+                val binding=if(!flatMini && owner!=null && a!=null && canvas.isHardwareAccelerated && localRect!=null){
+                    val rect=localRect
                     if(preview && PrefsHelper.optimizeMiniIcons && previewSizeLogs.add("${owner.javaClass.name}:${owner.width}x${owner.height}:$mini:${folderPreview.get()==true}"))
                         GlassLogger.i("MaterialEngine","Folder preview pacing: host=${owner.javaClass.simpleName}/${owner.width}x${owner.height}, local=${rect.width()}x${rect.height()}, native=${bounds.width()}x${bounds.height()}, mini=$mini, limit=${MiniIconRefresh.fps(PrefsHelper.liveFps,mini,PrefsHelper.optimizeMiniIcons)} FPS")
                     IconMaterialRenderer.Binding(owner,identity,rect,a.screenW,a.screenH,mini,materialAlpha,
                         foreign=foreign, previewPage=previewPage.get())
                 }else null
                 val layer=if(materialAlpha<255)canvas.saveLayerAlpha(RectF(bounds),materialAlpha)else canvas.save()
-                try {render(canvas,bounds,parts,a,wallpaper(a),binding)}finally{canvas.restoreToCount(layer)}
+                try {render(canvas,bounds,parts,a,retainedWallpaper,binding,glassMix)}finally{canvas.restoreToCount(layer)}
                 if(gpuDynamic) {
-                    DynamicIconForeground.draw(sourceIcon,canvas,bounds,nativeParts.bgColor,bitmap ?: return true,reuse=foreign) {target ->
+                    DynamicIconForeground.draw(sourceIcon,canvas,bounds,nativeParts.bgColor,bitmap ?: return true,
+                        reuse=foreign,placement=placement,mask=nativeParts.plateMaskBitmap) {target ->
                         val prior=recording.get();recording.set(true)
                         try {sourceIcon.draw(target)}finally{recording.set(prior)}
                     }
@@ -658,12 +765,14 @@ object IconGlassHook {
         if(SpecialIconSupport.isContainer(icon))return false
         val nativeParts=cachedLayers(icon) ?: return false
         val gpuDynamic=PrefsHelper.gpuEffects && SpecialIconSupport.dynamic(icon) && android.os.Build.VERSION.SDK_INT>=33 && canvas.isHardwareAccelerated
-        val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts)else nativeParts
+        val placement=logoPlacement(icon)
+        val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts)else IconLogoTransform.apply(nativeParts,placement)
         val bitmap=raw(icon)
         registerLiveView(owner)
         val a=anchor(owner,if(bitmap!=null)Rect(0,0,bitmap.width,bitmap.height)else bounds)
         @Suppress("DEPRECATION")
-        val binding=if(canvas.isHardwareAccelerated){
+        val flatMini=flatFolderPreview(DragPreviewMaterial.sourceContext(),mini)
+        val binding=if(!flatMini && canvas.isHardwareAccelerated){
             val local=Matrix().also {canvas.getMatrix(it)}
             val rect=RectF(bounds);local.mapRect(rect)
             // Folder preview items and items of a dragged cluster keep their
@@ -672,9 +781,10 @@ object IconGlassHook {
             IconMaterialRenderer.Binding(owner,icon,rect,a.screenW,a.screenH,false,alpha,lift=lift)
         }else null
         val layer=if(alpha<255)canvas.saveLayerAlpha(RectF(bounds),alpha)else canvas.save()
-        try {render(canvas,bounds,parts,a,wallpaper(a),binding)}finally{canvas.restoreToCount(layer)}
+        try {render(canvas,bounds,parts,a,if(flatMini)null else wallpaper(a),binding,if(flatMini)0f else 1f)}finally{canvas.restoreToCount(layer)}
         if(gpuDynamic && bitmap!=null){
-            DynamicIconForeground.draw(icon,canvas,bounds,nativeParts.bgColor,bitmap) {target ->
+            DynamicIconForeground.draw(icon,canvas,bounds,nativeParts.bgColor,bitmap,
+                placement=placement,mask=nativeParts.plateMaskBitmap) {target ->
                 val prior=recording.get();recording.set(true)
                 try {icon.draw(target)}finally{recording.set(prior)}
             }
@@ -737,6 +847,7 @@ object IconGlassHook {
                         for(value in values)when(value){
                             is Drawable -> {
                                 hosts[value]=WeakReference(source)
+                                rememberLogoPackage(value,source.tag)
                                 raw(value)?.let {bitmap -> anchors[bitmap]=anchor(source,Rect(0,0,bitmap.width,bitmap.height))}
                             }
                             is Bitmap -> anchors[value]=anchor(source,Rect(0,0,value.width,value.height))
@@ -958,7 +1069,7 @@ object IconGlassHook {
             }
         val parts=IconBitmapProcessor.getOrProcess(source) ?: return false
         val a=anchor(view,Rect(0,0,source.width,source.height))
-        render(canvas,bounds,parts,a,wallpaper(a))
+        render(canvas,bounds,IconLogoTransform.apply(parts,logoPlacement(drawable,view)),a,wallpaper(a))
         return true
     }
 }

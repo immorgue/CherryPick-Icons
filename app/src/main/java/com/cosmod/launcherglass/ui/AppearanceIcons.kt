@@ -60,6 +60,18 @@ internal object AppearanceIcons {
         render(requireNotNull(context.getDrawable(R.mipmap.ic_launcher)),
             context.getDrawable(R.drawable.ic_launcher_artwork))
 
+    fun forApp(context: Context, packageName: String): Sample {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
+        val drawable = pm.queryIntentActivities(intent, 0).firstOrNull()?.loadIcon(pm)
+            ?: pm.getApplicationIcon(packageName)
+        val size = 288
+        val stock = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(Canvas(stock))
+        return Sample(stock)
+    }
+
     private fun rawIcon(context: Context, name: String): Drawable {
         val pm = context.packageManager
         val info = pm.getApplicationInfo(name, 0)

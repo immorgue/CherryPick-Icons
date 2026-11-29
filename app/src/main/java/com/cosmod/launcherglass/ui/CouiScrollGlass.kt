@@ -40,7 +40,7 @@ internal class CouiScrollGlass(context:Context,private val source:NestedScrollVi
     private val previewEnd get()=previewBottom+64*density
     fun preview(host:PinnedAppearancePreview,left:Float,top:Float,height:Float){
         previewHost=host
-        previewBounds.set(left,top,width-left,top+height)
+        previewBounds.set(left,top,left,top+height)
     }
     private val sourceInvalidation=ViewTreeObserver.OnPreDrawListener {
         if(source.isDirty)invalidate()
@@ -115,12 +115,13 @@ internal class CouiScrollGlass(context:Context,private val source:NestedScrollVi
     }
     private fun drawPreviewBlur(canvas:Canvas){
         val host=previewHost ?: return
-        if(previewBounds.height()<=0 || width<=2*previewBounds.left)return
-        previewBounds.right=width-previewBounds.left
+        if(previewBounds.height()<=0 || host.visibleWidth<=0f)return
         // Start the soft blur before the exposed edge, including its rounded
         // corner cutouts. The preview itself is painted sharply above this mask.
         val spread=14*density
-        previewFalloffBounds.set(previewBounds);previewFalloffBounds.inset(-spread,-spread)
+        val left=previewBounds.left+host.visibleLeft
+        previewFalloffBounds.set(left,previewBounds.top,left+host.visibleWidth,previewBounds.bottom)
+        previewFalloffBounds.inset(-spread,-spread)
         com.cosmod.launcherglass.util.ContinuousCorners.path(previewPath,previewFalloffBounds,host.cornerRadius+spread)
         val mask=previewShape.beginRecording(width,height+extra)
         try{mask.drawPath(previewPath,previewPaint)}finally{previewShape.endRecording()}

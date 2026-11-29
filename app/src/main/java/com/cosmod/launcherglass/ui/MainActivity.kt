@@ -17,17 +17,25 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatImageView
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.transition.AutoTransition
 import androidx.transition.TransitionManager
 import com.cosmod.launcherglass.BuildConfig
 import com.cosmod.launcherglass.R
 import com.cosmod.launcherglass.util.DesktopSizing
+import com.cosmod.launcherglass.util.IconLogoOverrides
 import com.cosmod.launcherglass.util.AutoIconStyle
+import com.cosmod.launcherglass.util.CustomIconTone
 import com.cosmod.launcherglass.xposed.WidgetKind
 import com.cosmod.launcherglass.util.GlassLogger
 import com.cosmod.launcherglass.util.SuUtil
@@ -43,6 +51,20 @@ import kotlin.math.roundToInt
 import com.google.android.material.R as M
 
 class MainActivity : AppCompatActivity() {
+    private var editedApp: Pair<String, String>? = null
+    private val appIconList = AppIconListState()
+    private val appIconBackInput = DirectNavigationEventInput()
+    // This View-based activity routes system Back through OnBackPressedDispatcher.
+    // COUI's SearchBar consumes the same Back event through NavigationEvent.
+    private val appIconBackOwner = object : NavigationEventDispatcherOwner {
+        override val navigationEventDispatcher = NavigationEventDispatcher(onBackCompletedFallback = { goBack() })
+            .apply { addInput(appIconBackInput) }
+    }
+    private val communityIconPreset by lazy {
+        resources.openRawResource(R.raw.community_icon_preset).bufferedReader().use {
+            IconLogoOverrides.read(it.readLines())
+        }
+    }
     private lateinit var prefs: SharedPreferences
     private lateinit var root: LinearLayout
     private lateinit var page: FrameLayout
@@ -137,9 +159,10 @@ class MainActivity : AppCompatActivity() {
     private fun bool(key:String):Boolean = ScopedSettingsKeys.baseOf(key)?.let {base -> prefs.getBoolean(key,prefs.getBoolean(base,SettingsDefaults.boolean(base)))}
         ?: prefs.getBoolean(key,SettingsDefaults.boolean(key))
     private fun number(key:String):Int {
-        val base=ScopedSettingsKeys.baseOf(key)
-        val value=base?.let {prefs.getInt(key,prefs.getInt(it,SettingsDefaults.integer(it)))}
-            ?: prefs.getInt(key,SettingsDefaults.integer(key))
+        val scope=ScopedSettingsKeys.scopeOf(key)
+        val base=scope?.base(key)
+        val value=if(scope!=null && base!=null)prefs.getInt(key,SettingsDefaults.inheritedGlassInteger(prefs,scope,base))
+            else prefs.getInt(key,SettingsDefaults.integer(key))
         return if((base ?: key)==SettingsProvider.KEY_BLUR_STYLE)com.cosmod.launcherglass.util.MaterialMode.normalize(value)else value
     }
     private fun darkIcons() = com.cosmod.launcherglass.util.IconColorTheme.isDark(number(SettingsProvider.KEY_ICON_COLOR_THEME),
@@ -174,6 +197,17 @@ class MainActivity : AppCompatActivity() {
             runCatching { contentResolver.registerContentObserver(uri, false, systemColorObserver) }
         }
         navigation=SettingsNavigation(savedInstanceState?.getIntArray("navigation"))
+        savedInstanceState?.getString("editedAppPackage")?.let {
+            editedApp=it to savedInstanceState.getString("editedAppLabel").orEmpty().ifBlank { it }
+        }
+        savedInstanceState?.let {
+            appIconList.editing = it.getBoolean("editingAppIcons")
+            appIconList.selected = it.getStringArrayList("logoSelection").orEmpty().toSet()
+            appIconList.searching = it.getBoolean("appIconSearchOpen")
+            appIconList.query = it.getString("appIconQuery").orEmpty()
+            appIconList.scroll = androidx.compose.foundation.lazy.LazyListState(
+                it.getInt("appIconFirstVisible"), it.getInt("appIconFirstVisibleOffset"))
+        }
         savedInstanceState?.let { scrollOffsets[navigation.current] = it.getInt("scrollOffset") }
         iconPanel=savedInstanceState?.getInt("iconPanel") ?: 0
         blurExpanded = savedInstanceState?.getBoolean("blurExpanded") ?: true
@@ -197,8 +231,12 @@ class MainActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (navigation.back()) { showPage(backwards=true) }
-                else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                if (navigation.current == SettingsScreen.APP_ICONS) {
+                    appIconBackInput.backCompleted()
+                    return
+                }
+                if (goBack()) return
+                isEnabled = false; onBackPressedDispatcher.onBackPressed()
             }
         })
     }
@@ -224,6 +262,16 @@ class MainActivity : AppCompatActivity() {
         outState.putInt("scrollOffset", currentScroll?.scrollY ?: 0)
         outState.putBoolean("blurExpanded", blurExpanded)
         outState.putBoolean("designExpanded", designExpanded)
+        editedApp?.let { (name,label) ->
+            outState.putString("editedAppPackage",name)
+            outState.putString("editedAppLabel",label)
+        }
+        outState.putStringArrayList("logoSelection", ArrayList(appIconList.selected))
+        outState.putBoolean("editingAppIcons", appIconList.editing)
+        outState.putBoolean("appIconSearchOpen", appIconList.searching)
+        outState.putString("appIconQuery", appIconList.query)
+        outState.putInt("appIconFirstVisible", appIconList.scroll.firstVisibleItemIndex)
+        outState.putInt("appIconFirstVisibleOffset", appIconList.scroll.firstVisibleItemScrollOffset)
         super.onSaveInstanceState(outState)
     }
     override fun onPause() {
@@ -232,6 +280,7 @@ class MainActivity : AppCompatActivity() {
         cancelHolds.toList().forEach { it() };super.onPause()
     }
     override fun onDestroy() {
+        appIconBackOwner.navigationEventDispatcher.dispose()
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(supportListener)
         contentResolver.unregisterContentObserver(systemColorObserver)
         unregisterReceiver(wallpaperReceiver)
@@ -374,7 +423,14 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().apply {
             // Own settings start as a copy of the icon values instead of jumping to defaults.
             ScopedSettingsKeys.all.firstOrNull {it.own==key}?.takeIf {value==true}?.let {scope ->
-                scope.integers.forEach {base -> val own=scope.key(base);if(!prefs.contains(own))putInt(own,if(base==SettingsProvider.KEY_BLUR_STYLE && colorOnly())SettingsProvider.BLUR_STYLE_FROSTED else number(base))}
+                scope.integers.forEach {base ->
+                    val own=scope.key(base)
+                    if(!prefs.contains(own))putInt(own,when {
+                        scope===WidgetSettingsKeys -> SettingsDefaults.inheritedGlassInteger(prefs,scope,base)
+                        base==SettingsProvider.KEY_BLUR_STYLE && colorOnly() -> SettingsProvider.BLUR_STYLE_FROSTED
+                        else -> number(base)
+                    })
+                }
                 scope.booleans.forEach {base -> val own=scope.key(base);if(!prefs.contains(own))putBoolean(own,bool(base))}
             }
             related()
@@ -383,14 +439,16 @@ class MainActivity : AppCompatActivity() {
         if(prefs.getBoolean(WallpaperProfiles.ENABLED,true))WallpaperProfiles.saveCurrent(this,prefs)
         appearancePreview?.refresh()
         if (navigation.current == SettingsScreen.WIDGETS && (key in widgetPreviewSwitches ||
-                key == SettingsProvider.KEY_PHOTO_WIDGET_TINT || key == SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE)) {
+                key == SettingsProvider.KEY_PHOTO_WIDGET_TINT || key == SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE ||
+                key == SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY || key == WidgetSettingsKeys.own || WidgetSettingsKeys.base(key)!=null)) {
             visiblePreviews.forEach { it.refresh() }
         }
         updateGates();updateStatus()
         if(key in ModuleFeatures.keys || ScopedSettingsKeys.isOwnKey(key) || key==SettingsProvider.KEY_DEVELOPER_MODE ||
             key==WallpaperProfiles.ENABLED || key==SettingsProvider.KEY_BLUR_STYLE ||
             key==AutoIconStyle.MATERIAL || key==com.cosmod.launcherglass.util.LogoColor.ENABLED ||
-            key==SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE)refreshControls()
+            key==SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE || key==SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY ||
+            key==CustomIconTone.ENABLED)refreshControls()
     }
     private fun resetToDefaults(keys: List<String>) {
         val editor=prefs.edit()
@@ -470,6 +528,8 @@ class MainActivity : AppCompatActivity() {
         SettingsScreen.DOCK -> getString(R.string.ui_nav_dock)
         SettingsScreen.WIDGETS -> getString(R.string.ui_widgets)
         SettingsScreen.DESKTOP -> getString(R.string.ui_desktop_title)
+        SettingsScreen.APP_ICONS -> getString(R.string.ui_desktop_app_icons)
+        SettingsScreen.APP_ICON_EDITOR -> editedApp?.second ?: getString(R.string.ui_desktop_app_icons)
         SettingsScreen.POSITIONS -> getString(R.string.ui_desktop_title)
         SettingsScreen.WALLPAPERS -> getString(R.string.ui_nav_wallpapers)
         SettingsScreen.BEHAVIOR -> getString(R.string.ui_nav_behavior)
@@ -482,6 +542,11 @@ class MainActivity : AppCompatActivity() {
     }
     private fun navigate(screen:SettingsScreen){
         if(!navigation.open(screen))return
+        if (screen == SettingsScreen.APP_ICONS) {
+            appIconList.setEdit(false)
+            appIconList.setSearch(false)
+            appIconList.scroll = androidx.compose.foundation.lazy.LazyListState()
+        }
         when(screen){
             SettingsScreen.ICON_STUDIO -> iconPanel=0
             SettingsScreen.BLUR -> blurExpanded=false
@@ -492,7 +557,23 @@ class MainActivity : AppCompatActivity() {
         }
         showPage()
     }
-    private fun goBack(){if(navigation.back())showPage(backwards=true)}
+    private fun goBack(): Boolean {
+        if (navigation.current == SettingsScreen.APP_ICONS) {
+            when {
+                appIconList.dialog != null -> { appIconList.dialog = null; return true }
+                appIconList.searching -> {
+                    WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.ime())
+                    appIconList.setSearch(false)
+                    return true
+                }
+                appIconList.editing -> { appIconList.setEdit(false); return true }
+            }
+        }
+        if (!navigation.back()) return false
+        showPage(backwards = true)
+        return true
+    }
+
     private fun pageHeader(): View {
         return MaterialToolbar(this).apply {
             title = screenTitle()
@@ -576,21 +657,24 @@ class MainActivity : AppCompatActivity() {
         old?.animate()?.cancel()
         for(i in screenHost.childCount-1 downTo 0){val child=screenHost.getChildAt(i);if(child!==old)screenHost.removeView(child)}
         val shell=column()
+        val appIconList=navigation.current==SettingsScreen.APP_ICONS
         val glassHeader = useCoui
         val largeTitle = useCoui && rootTab()
         glassHeaderInset = null
         headerGlass = null
-        if (!largeTitle && !glassHeader) add(shell, pageHeader())
+        if (!largeTitle && !glassHeader && !appIconList) add(shell, pageHeader())
         appearancePreview=null
         visiblePreviews.clear()
+        val appEditor=navigation.current==SettingsScreen.APP_ICON_EDITOR
         val previewScope=when(navigation.current){
             SettingsScreen.ICON_STUDIO -> "icons"
             SettingsScreen.COLORS, SettingsScreen.BLUR, SettingsScreen.ICONS -> if (useCoui) "icons" else null
             SettingsScreen.FOLDERS -> "folders"
             SettingsScreen.DOCK -> "dock"
+            SettingsScreen.APP_ICON_EDITOR -> "app_icon"
             else -> null
         }
-        if(previewScope!=null && !couiIconStudio() && !useCoui)addAppearancePreview(shell,previewScope)
+        if(previewScope!=null && !couiIconStudio() && !useCoui && !appEditor)addAppearancePreview(shell,previewScope)
         if(navigation.current==SettingsScreen.ICON_STUDIO && !useCoui)addIconConfigurator(shell)
         val scroll=androidx.core.widget.NestedScrollView(this).apply {isFillViewport=true;clipToPadding=false}
         currentScroll=scroll
@@ -605,7 +689,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(inset, dp(if (largeTitle) 30 else 8), inset, dp(bottom) + bottomInset())
         }
         scroll.addView(body,ViewGroup.LayoutParams(-1,-2))
-        if (glassHeader) {
+        if (appIconList) {
+            currentScroll = null
+            addAppIconList(shell)
+        } else if (glassHeader) {
             val viewport = FrameLayout(this)
             viewport.addView(scroll, FrameLayout.LayoutParams(-1, -1))
             val chrome = FrameLayout(this)
@@ -616,12 +703,14 @@ class MainActivity : AppCompatActivity() {
             viewport.addView(backdrop, FrameLayout.LayoutParams(-1, dp(124)))
             val grid = couiIconStudio()
             val previewGrid = previewScope == "icons"
-            val previewMaxDp = minOf(if (previewGrid) 216 else 152, maxOf(104, resources.configuration.screenHeightDp / 4))
+            val previewMaxDp = minOf(if (appEditor) 176 else if (previewGrid) 216 else 152,
+                maxOf(104, resources.configuration.screenHeightDp / 4))
             val pinned = previewScope?.let { scope ->
                 val preview = appearanceSample(scope, grid = previewGrid)
                 appearancePreview = preview
                 PinnedAppearancePreview(this, preview, dp(previewMaxDp),
-                    dp(if (previewGrid) minOf(104, previewMaxDp - 24).coerceAtLeast(64) else previewMaxDp), previewGrid, scroll).also {
+                    dp(if(appEditor)64 else if (previewGrid) minOf(104, previewMaxDp - 24).coerceAtLeast(64) else previewMaxDp),
+                    previewGrid,scroll,compactRight=appEditor).also {
                     chrome.addView(it, FrameLayout.LayoutParams(-1, dp(previewMaxDp)).apply {
                         marginStart = inset
                         marginEnd = inset
@@ -719,7 +808,24 @@ class MainActivity : AppCompatActivity() {
                 activePopup?.invalidateBackdrop()
             })
             shell.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
-        } else shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        } else if(appEditor){
+            val viewport=FrameLayout(this)
+            viewport.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+            val preview=appearanceSample("app_icon")
+            appearancePreview=preview
+            val expanded=dp(minOf(176,maxOf(104,resources.configuration.screenHeightDp/4)))
+            val pinned=PinnedAppearancePreview(this,preview,expanded,dp(64),false,scroll,compactRight=true)
+            viewport.addView(pinned,FrameLayout.LayoutParams(-1,expanded).apply {
+                marginStart=inset;marginEnd=inset;topMargin=dp(8)
+            })
+            body.setPadding(inset,expanded+dp(24),inset,dp(bottom))
+            scroll.doOnLayout {body.minimumHeight=scroll.height+pinned.collapseRange}
+            scroll.setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener { _,_,y,_,_ ->
+                val height=pinned.collapse(y)
+                if(pinned.layoutParams.height!=height)pinned.layoutParams=pinned.layoutParams.apply {this.height=height}
+            })
+            shell.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
+        }else shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         when(navigation.current){
             SettingsScreen.HOME -> buildOverview(body)
             SettingsScreen.MODULE -> buildModuleCategories(body)
@@ -731,6 +837,8 @@ class MainActivity : AppCompatActivity() {
             SettingsScreen.DOCK -> dockSection(body)
             SettingsScreen.WIDGETS -> buildWidgetSettings(body)
             SettingsScreen.DESKTOP -> desktopDesignerSection(body)
+            SettingsScreen.APP_ICONS -> Unit
+            SettingsScreen.APP_ICON_EDITOR -> buildAppIconEditor(body)
             SettingsScreen.POSITIONS -> desktopDesignerSection(body)
             SettingsScreen.WALLPAPERS -> buildWallpaperSettings(body)
             SettingsScreen.BEHAVIOR -> buildBehaviorSettings(body)
@@ -744,7 +852,7 @@ class MainActivity : AppCompatActivity() {
                 settingsTransferSection(body)
             }
         }
-        if(!couiIconStudio() && navigation.current.tab==1 && navigation.current !in setOf(SettingsScreen.MODULE,SettingsScreen.WORKSPACE,SettingsScreen.PERSONALIZATION) &&
+        if(!couiIconStudio() && navigation.current.tab==1 && navigation.current !in setOf(SettingsScreen.MODULE,SettingsScreen.WORKSPACE,SettingsScreen.PERSONALIZATION,SettingsScreen.APP_ICONS,SettingsScreen.APP_ICON_EDITOR) &&
             (navigation.current!=SettingsScreen.ICON_STUDIO || iconPanel!=0))
             add(body,text(getString(R.string.ui_reset_hold_hint),12f,true),top=20)
         screenHost.addView(shell,FrameLayout.LayoutParams(-1,-1));activeShell=shell
@@ -776,12 +884,12 @@ class MainActivity : AppCompatActivity() {
             bottomPill=pill
         }
         bottomPill?.apply {
-            val show = !useCoui || rootTab()
+            val show = navigation.current!=SettingsScreen.APP_ICONS && (!useCoui || rootTab())
             select(navigation.current.tab)
             visibility = if (show) View.VISIBLE else View.GONE
         }
         moduleRestart?.let {page.removeView(it)}
-        moduleRestart=if(navigation.current.tab==1 && !useCoui)restartButton().also {button ->
+        moduleRestart=if(navigation.current.tab==1 && !useCoui && navigation.current!=SettingsScreen.APP_ICONS)restartButton().also {button ->
             page.addView(button,FrameLayout.LayoutParams(dp(56),dp(56),Gravity.BOTTOM or Gravity.START).apply {
                 bottomMargin=dp(92);marginStart=dp(20)
             })
@@ -964,7 +1072,7 @@ class MainActivity : AppCompatActivity() {
         single: Boolean = false, automaticLook: Int? = null): ModuleAppearancePreview {
         val preview = ModuleAppearancePreview(this, prefs, executor, scope, grid, mode, single, automaticLook)
         visiblePreviews.add(preview)
-        fun update() = preview.setSource(previewWallpaper, if (single) listOf(appPreviewIcon) else previewGlyphs)
+        fun update() = preview.setSource(previewWallpaper, if(scope=="app_icon")emptyList() else if (single) listOf(appPreviewIcon) else previewGlyphs)
         update()
         if (!previewWallpaperLoaded && !previewWallpaperLoading) reloadPreviewWallpaper()
         return preview
@@ -1130,8 +1238,6 @@ class MainActivity : AppCompatActivity() {
             add(controls,text(getString(R.string.ui_auto_icons_theme_hint),12f,true)
                 .apply {setPadding(dp(20),dp(4),dp(20),dp(4))})
         }
-        divider(controls)
-        add(controls,couiValueRow(getString(R.string.ui_icon_design)) { navigate(SettingsScreen.ICONS) })
         add(body,card(controls))
         val supportsLiquid=android.os.Build.VERSION.SDK_INT>=33
         val materials=buildList {
@@ -1143,7 +1249,6 @@ class MainActivity : AppCompatActivity() {
         add(effects,autoChoice(AutoIconStyle.MATERIAL,materials),top=8)
         add(body,card(effects),top=12)
         val material=number(AutoIconStyle.MATERIAL)
-        if(material==AutoIconStyle.COLOR_ONLY)return
         fun backgroundEnabled()=master() && bool(AutoIconStyle.BACKGROUND)
         if(supportsLiquid && material==AutoIconStyle.LIQUID){
             val lens=column()
@@ -1153,10 +1258,19 @@ class MainActivity : AppCompatActivity() {
                 divider(details)
                 add(details,slider(getString(R.string.ui_liquid_distortion),AutoIconStyle.REFRACTION,
                     0,AutoIconStyle.range(AutoIconStyle.REFRACTION).last,"%",restore=true,onPreview={appearancePreview?.refresh()}))
+                if(bool(SettingsProvider.KEY_DEVELOPER_MODE) && bool(SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT)){
+                    divider(details)
+                    add(details,slider(getString(R.string.ui_kyant_highlight),AutoIconStyle.EDGE_HIGHLIGHT,
+                        0,AutoIconStyle.range(AutoIconStyle.EDGE_HIGHLIGHT).last,"%",restore=true,
+                        onPreview={appearancePreview?.refresh()}))
+                }
             }
             gate(lens,::backgroundEnabled)
             add(body,lens,top=4)
         }
+        space(body,12)
+        buildIconSettings(body)
+        if(material==AutoIconStyle.COLOR_ONLY)return
         section(body,getString(R.string.ui_background_blur),"",AutoIconStyle.BACKGROUND,blurExpanded,
             {blurExpanded=it},::master,::backgroundEnabled) { content ->
             effectGroup(content,getString(R.string.ui_blur),AutoIconStyle.BLUR,
@@ -1207,6 +1321,14 @@ class MainActivity : AppCompatActivity() {
         val surface = card(controls).apply { radius = dp(14).toFloat() }
         gates.add(0, Gate(surface, ::master))
         add(body, surface)
+        val edgeHighlight = card(slider(getString(R.string.ui_kyant_highlight), SettingsProvider.KEY_KYANT_HIGHLIGHT,
+            0, 300, "%", restore = true, onPreview = { appearancePreview?.refresh() }), contentInset = 8)
+        val liquid = { number(material) == SettingsProvider.BLUR_STYLE_KYANT && android.os.Build.VERSION.SDK_INT >= 33 }
+        fun showEdgeHighlight() { edgeHighlight.visibility = if (liquid()) View.VISIBLE else View.GONE }
+        showEdgeHighlight()
+        refreshers.add(::showEdgeHighlight)
+        gate(edgeHighlight) { liquid() && blur() && bool(ModuleFeatures.ICONS) }
+        add(body, edgeHighlight, top = 12)
     }
 
     private fun materialOption(mode: Int?, label: String, automaticLook: Int? = null, select: () -> Unit): View {
@@ -1567,6 +1689,25 @@ class MainActivity : AppCompatActivity() {
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS, SettingsProvider.KEY_WEATHER_WIDGET_GLASS)
 
     private fun buildWidgetSettings(body: LinearLayout) {
+        val matchOpacity = SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY
+        add(body,card(switchRow(getString(R.string.ui_widget_match_icon_opacity), matchOpacity,
+            getString(R.string.ui_widget_match_icon_opacity_hint))),bottom=12)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val profile=column()
+            add(profile,switchRow(getString(R.string.ui_widget_own_kyant),WidgetSettingsKeys.own,
+                getString(R.string.ui_widget_own_kyant_hint)))
+            val values=column()
+            divider(values)
+            kyantSliders(values,WidgetSettingsKeys::key) { visiblePreviews.forEach { it.refresh() } }
+            fun syncProfile() {
+                values.visibility=if(bool(WidgetSettingsKeys.own))View.VISIBLE else View.GONE
+            }
+            values.visibility=if(bool(WidgetSettingsKeys.own))View.VISIBLE else View.GONE
+            refreshers.add(::syncProfile)
+            add(profile,values)
+            gate(profile){master() && bool(ModuleFeatures.DESKTOP)}
+            add(body,card(profile),bottom=12)
+        }
         val sections = listOf(
             Triple(WidgetKind.PHOTO, R.string.ui_photo_widget_blur, "widget_photo"),
             Triple(WidgetKind.CLOCK, R.string.ui_clock_widgets, "widget_clock"),
@@ -1600,6 +1741,10 @@ class MainActivity : AppCompatActivity() {
                 divider(controls)
                 add(controls,switchRow(getString(R.string.ui_photo_widget_white_opaque),SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE,
                     getString(R.string.ui_photo_widget_white_opaque_hint)))
+            } else {
+                fun syncOpacity() { opacity.visibility = if(bool(matchOpacity)) View.GONE else View.VISIBLE }
+                syncOpacity()
+                refreshers.add(::syncOpacity)
             }
             gate(controls) { allowed() && bool(switchKey) }
             add(section, controls)
@@ -1653,6 +1798,7 @@ class MainActivity : AppCompatActivity() {
         val liveFps=card(slider(getString(R.string.ui_live_blur_fps),SettingsProvider.KEY_LIVE_FPS,1,60," FPS"))
         gate(liveFps){blur() && number(SettingsProvider.KEY_BLUR_MODE)==SettingsProvider.BLUR_MODE_LIVE}
         add(body,liveFps,bottom=12)
+        dockBlurUpdates(body)
         val lead=card(switchRow(getString(R.string.ui_swipe_blur_lead),SettingsProvider.KEY_SWIPE_LEAD,
             getString(R.string.ui_swipe_blur_lead_hint)))
         gate(lead){blur() && number(SettingsProvider.KEY_BLUR_MODE)==SettingsProvider.BLUR_MODE_LIVE}
@@ -1701,6 +1847,7 @@ class MainActivity : AppCompatActivity() {
         val live = { blur() && number(SettingsProvider.KEY_BLUR_MODE) == SettingsProvider.BLUR_MODE_LIVE }
         gate(rateCard, live)
         add(body, rateCard, bottom = 12)
+        dockBlurUpdates(body)
         val behavior = column()
         add(behavior, switchRow(getString(R.string.ui_swipe_blur_lead), SettingsProvider.KEY_SWIPE_LEAD,
             getString(R.string.ui_swipe_blur_lead_hint)))
@@ -1710,6 +1857,18 @@ class MainActivity : AppCompatActivity() {
         val behaviorCard = card(behavior, contentInset = 8)
         gate(behaviorCard, live)
         add(body, behaviorCard)
+    }
+    private fun dockBlurUpdates(body: LinearLayout) {
+        val controls = column()
+        add(controls, switchRow(getString(R.string.ui_dock_live_blur), SettingsProvider.KEY_DOCK_LIVE_BLUR))
+        divider(controls)
+        val fps = slider(getString(R.string.ui_dock_blur_fps), SettingsProvider.KEY_DOCK_BLUR_FPS, 1, 60, " FPS")
+        val enabled = { master() && bool(ModuleFeatures.DESKTOP) && bool(SettingsProvider.KEY_DOCK_ENABLED) }
+        gate(fps) { enabled() && bool(SettingsProvider.KEY_DOCK_LIVE_BLUR) }
+        add(controls, fps)
+        val section = card(controls, contentInset = if (useCoui) 8 else 0)
+        gate(section, enabled)
+        add(body, section, bottom = 12)
     }
     private fun buildAnimationSettings(body:LinearLayout) {
         val enabled=SettingsProvider.KEY_APP_WINDOW_TILT
@@ -1830,9 +1989,146 @@ class MainActivity : AppCompatActivity() {
         select(DesktopSizing.GRID_Y,animate=false)
     }
 
+    private fun logoOverrides() = IconLogoOverrides.read(prefs.getStringSet(IconLogoOverrides.KEY,emptySet()).orEmpty())
+
+    private fun saveLogoOverrides(values: Map<String,IconLogoOverrides.Placement>) {
+        val key=IconLogoOverrides.KEY
+        val entries=IconLogoOverrides.encode(values)
+        if(prefs.getStringSet(key,emptySet())==entries)return
+        prefs.edit().apply { if(entries.isEmpty())remove(key) else putStringSet(key,entries) }.apply()
+        contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null)
+    }
+
+    private fun addAppIconList(shell: LinearLayout) {
+        val state = appIconList
+        state.configured = logoOverrides().keys
+        shell.addView(androidx.compose.ui.platform.ComposeView(this).apply {
+            setContent {
+                CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides appIconBackOwner) {
+                    AppIconList(state, useCoui, communityIconPreset.isEmpty(), onBack = { goBack() },
+                        onOpen = { app ->
+                            scrollOffsets.remove(SettingsScreen.APP_ICON_EDITOR)
+                            editedApp = app.packageName to app.label
+                            navigate(SettingsScreen.APP_ICON_EDITOR)
+                        }, onReset = { selected ->
+                            val remaining = logoOverrides() - selected
+                            saveLogoOverrides(remaining)
+                            state.configured = remaining.keys
+                        }, onApplyPreset = {
+                            saveLogoOverrides(communityIconPreset)
+                            state.configured = communityIconPreset.keys
+                            Toast.makeText(this@MainActivity, R.string.ui_app_icons_preset_applied, Toast.LENGTH_SHORT).show()
+                        })
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (state.apps != null) return
+        executor.execute {
+            val apps = runCatching {
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val sort = java.text.Collator.getInstance(resources.configuration.locales[0])
+                packageManager.queryIntentActivities(launcher, 0).distinctBy { it.activityInfo.packageName }.map { info ->
+                    val name = info.activityInfo.packageName
+                    val label = runCatching { info.loadLabel(packageManager).toString() }.getOrDefault(name)
+                    LauncherApp(name, label, runCatching { info.loadIcon(packageManager) }.getOrNull())
+                }.sortedWith { first, second ->
+                    sort.compare(first.label, second.label).takeIf { it != 0 } ?: first.packageName.compareTo(second.packageName)
+                }
+            }
+            runOnUiThread {
+                if (!isDestroyed) {
+                    state.failed = apps.isFailure
+                    state.apps = apps.getOrNull()
+                    val names = state.apps.orEmpty().mapTo(mutableSetOf()) { it.packageName }
+                    state.selected = state.selected.intersect(names)
+                }
+            }
+        }
+    }
+
+    private fun buildAppIconEditor(body: LinearLayout) {
+        val (name)=editedApp ?: return
+        val preview=appearancePreview ?: return
+        com.cosmod.launcherglass.util.LauncherIconPreview.request(preview, name) { sample ->
+            if (!isDestroyed && appearancePreview === preview) preview.setLauncherIcon(sample)
+        }
+        val logo=IconLogoOverrides
+        var placement=logoOverrides()[name] ?: logo.default
+        preview.setLogoPlacement(placement)
+        val controls=column()
+        val sliders=mutableListOf<Pair<CouiSlider,TextView>>()
+        fun save(){saveLogoOverrides(logoOverrides()+(name to placement))}
+        for ((index,label) in listOf(R.string.ui_app_icon_logo_zoom,R.string.ui_app_icon_logo_x,R.string.ui_app_icon_logo_y).withIndex()) {
+            if(index>0)divider(controls)
+            fun formatted(value:Int)="${if(index>0 && value>0) "+" else ""}$value%"
+            val range=if(index==0)logo.zoom else logo.offset
+            val initial=when(index){0->placement.zoom;1->placement.x;else->placement.y}
+            val group=column().apply {setPaddingRelative(dp(16),dp(10),dp(16),dp(6))}
+            val labels=row()
+            labels.addView(text(getString(label),16f),LinearLayout.LayoutParams(0,-2,1f))
+            val value=text(formatted(initial),14f,true)
+            labels.addView(value)
+            add(group,labels)
+            fun update(next:Int){
+                placement=when(index){
+                    0 -> placement.copy(zoom=next)
+                    1 -> placement.copy(x=next)
+                    else -> placement.copy(y=next)
+                }
+                value.text=formatted(next)
+                preview.setLogoPlacement(placement)
+            }
+            val slider=CouiSlider(this,primary,color(M.attr.colorSurfaceContainerHigh)).apply {
+                valueFrom=range.first.toFloat()
+                valueTo=range.last.toFloat()
+                stepSize=1f
+                startFromMiddle=index!=0
+                this.value=initial.toFloat()
+                contentDescription=getString(label)
+                onValueChanged={update(it.roundToInt())}
+                onFinish={update(it.roundToInt());save()}
+            }
+            sliders.add(slider to value)
+            add(group,slider)
+            add(controls,group)
+        }
+        add(body,card(controls),bottom=12)
+        fun resetPlacement() {
+            sliders.forEach { (slider, _) -> slider.commitValue() }
+            placement = logo.default
+            save()
+            sliders.forEachIndexed { index, (slider, value) ->
+                val n = if (index == 0) logo.default.zoom else 0
+                slider.value = n.toFloat()
+                value.text = "$n%"
+            }
+            preview.setLogoPlacement(placement)
+        }
+        add(body, object : CouiComposeControl(this, 48) {
+            init {
+                content {
+                    io.github.suqi8.coui.kmp.basic.TextButton(text = getString(R.string.ui_reset_defaults),
+                        onClick = ::resetPlacement, modifier = androidx.compose.ui.Modifier.fillMaxWidth())
+                }
+            }
+        })
+        executor.execute {
+            val sample=runCatching {AppearanceIcons.forApp(this,name)}.getOrNull()
+            runOnUiThread {
+                if(!isDestroyed && appearancePreview===preview){
+                    if(sample!=null)preview.setAppIcon(sample)
+                    else add(body,text(getString(R.string.ui_app_icon_preview_unavailable),13f,true),top=12)
+                }
+            }
+        }
+    }
+
     private fun desktopDesignerSection(body:LinearLayout) {
         if (useCoui) add(body, card(couiSwitchRow(getString(R.string.ui_desktop_title),
             ModuleFeatures.LAYOUT, null, false, null), contentInset = 8), bottom = 12)
+        val apps=column()
+        moduleRow(apps,R.drawable.ic_nav_module,R.string.ui_desktop_app_icons,R.string.ui_desktop_app_icons_hint,SettingsScreen.APP_ICONS)
+        add(body,card(apps),bottom=12)
         desktopPositionEditor(body)
         val content=column().apply {setPadding(dp(16),dp(16),dp(16),dp(8))}
         add(content,text(getString(R.string.ui_desktop_sizing),18f,bold=true),bottom=8)
@@ -2004,11 +2300,15 @@ class MainActivity : AppCompatActivity() {
         add(content,text(getString(if(scope===DockSettingsKeys)R.string.ui_dock_appearance else R.string.ui_folder_appearance),16f,bold=true),top=top,bottom=10)
         val automatic=if(scope===DockSettingsKeys)
             ModeChoiceCard(this,getString(R.string.ui_auto_icons_auto),getString(R.string.ui_dock_auto_appearance_hint)) else null
+        val transparentKey = SettingsProvider.KEY_CUSTOM_FOLDER_TRANSPARENT
+        val transparent = if (scope === FolderSettingsKeys) ModeChoiceCard(this,
+            getString(R.string.ui_auto_folder_clear), getString(R.string.ui_custom_folder_transparent_hint)) else null
         val inherited=ModeChoiceCard(this,getString(R.string.ui_style_inherit),getString(R.string.ui_style_inherit_hint))
         val own=ModeChoiceCard(this,getString(R.string.ui_style_separate),getString(if(scope===DockSettingsKeys)R.string.ui_dock_separate_hint else R.string.ui_folder_separate_hint))
         fun chooseOwn(separate:Boolean) {
             save(scope.own,separate) {
                 if(automatic!=null)putBoolean(SettingsProvider.KEY_DOCK_AUTO_APPEARANCE,false)
+                if(transparent!=null)putBoolean(transparentKey,false)
             }
         }
         automatic?.let { card ->
@@ -2018,6 +2318,15 @@ class MainActivity : AppCompatActivity() {
             gate(card){master()}
             add(content,card,bottom=8)
         }
+        transparent?.let { card ->
+            card.setOnClickListener {
+                haptic(it)
+                save(transparentKey,true)
+                refreshControls()
+            }
+            gate(card,::master)
+            add(content,card,bottom=8)
+        }
         inherited.setOnClickListener {haptic(it);chooseOwn(false)}
         own.setOnClickListener {haptic(it);chooseOwn(true)}
         gate(inherited){master()};gate(own){master()}
@@ -2025,9 +2334,11 @@ class MainActivity : AppCompatActivity() {
         val controls=column()
         fun selection(){
             val auto=automatic!=null && bool(SettingsProvider.KEY_DOCK_AUTO_APPEARANCE)
-            val separate=!auto && bool(scope.own)
+            val clear=transparent!=null && bool(transparentKey)
+            val separate=!auto && !clear && bool(scope.own)
             automatic?.chosen=auto
-            inherited.chosen=!auto && !separate
+            transparent?.chosen=clear
+            inherited.chosen=!auto && !clear && !separate
             own.chosen=separate
             controls.visibility=if(separate)View.VISIBLE else View.GONE
         }
@@ -2106,12 +2417,7 @@ class MainActivity : AppCompatActivity() {
     private fun lensControls(parent:LinearLayout,key:(String)->String,allowed:()->Boolean) {
         val kyant=column()
         collapsibleGroup(kyant,getString(R.string.ui_mode_kyant),key(SettingsProvider.KEY_KYANT_WIDTH),expanded=true) {details ->
-            add(details,slider(getString(R.string.ui_liquid_width),key(SettingsProvider.KEY_KYANT_WIDTH),0,300,"%"))
-            add(details,slider(getString(R.string.ui_liquid_distortion),key(SettingsProvider.KEY_KYANT_DISTORTION),
-                0,kyantMaximum(SettingsProvider.KEY_KYANT_DISTORTION),"%"))
-            add(details,slider(getString(R.string.ui_kyant_highlight),key(SettingsProvider.KEY_KYANT_HIGHLIGHT),0,300,"%"))
-            add(details,slider(getString(R.string.ui_kyant_dispersion),key(SettingsProvider.KEY_KYANT_DISPERSION),0,300,"%"))
-            add(details,slider(getString(R.string.ui_kyant_vibrancy),key(SettingsProvider.KEY_KYANT_VIBRANCY),0,400,"%"))
+            kyantSliders(details,key)
         }
         fun kyantSelected()=number(key(SettingsProvider.KEY_BLUR_STYLE))==SettingsProvider.BLUR_STYLE_KYANT
         fun showKyant(){kyant.visibility=if(kyantSelected())View.VISIBLE else View.GONE}
@@ -2119,6 +2425,13 @@ class MainActivity : AppCompatActivity() {
         refreshers.add(::showKyant)
         gate(kyant){allowed() && kyantSelected()}
         add(parent,kyant,bottom=8)
+    }
+    private fun kyantSliders(parent:LinearLayout,key:(String)->String,onPreview:((Int)->Unit)?=null) {
+        val labels=listOf(R.string.ui_liquid_width,R.string.ui_liquid_distortion,R.string.ui_kyant_highlight,
+            R.string.ui_kyant_dispersion,R.string.ui_kyant_vibrancy)
+        for ((base,label) in kyantOpticsKeys.zip(labels)) {
+            add(parent,slider(getString(label),key(base),0,kyantMaximum(base),"%",onPreview=onPreview))
+        }
     }
     private fun scopedStyleSelector(parent:LinearLayout,scope:ScopedSettingsKeys,allowed:()->Boolean) {
         styleCards(parent,scope.key(SettingsProvider.KEY_BLUR_STYLE),true,allowed)
@@ -2128,6 +2441,8 @@ class MainActivity : AppCompatActivity() {
         styleCards(parent,SettingsProvider.KEY_BLUR_STYLE,false,::master)
         lensControls(parent,{it},::blur)
     }
+
+    private data class ColorBandRow(val row: LinearLayout, val band: ColorBand, val value: TextView)
 
     private fun coloringSection(parent: LinearLayout, inline: Boolean = false) {
         fun activeKeys(): List<String> {
@@ -2254,34 +2569,61 @@ class MainActivity : AppCompatActivity() {
             appearances.check(appearanceButtons[number(SettingsProvider.KEY_ICON_APPEARANCE).coerceIn(0,1)].id)
         add(details,appearances,bottom=12)
         var values=keys.map { number(it) }.toMutableList()
-        val bands=mutableListOf<ColorBand>()
-        val labels=mutableListOf<TextView>()
-        val bandGroups=mutableListOf<View>()
+        val backgroundBands=mutableListOf<ColorBandRow>()
+        val logoBands=mutableListOf<ColorBandRow>()
+        val clearBackdrop = column()
+        val glyphControls = column()
+        fun colorBandRow(container: LinearLayout, component: Int, title: Int,
+            change: (Int, Boolean) -> Unit): ColorBandRow {
+            val label = getString(title)
+            val line = row()
+            line.addView(text(label,if(useCoui)15f else 14f),LinearLayout.LayoutParams(0,-2,1f))
+            val value = text("",14f,muted=true)
+            line.addView(value)
+            val control = ColorBand(this,component,compact=useCoui).apply {
+                contentDescription=label
+                onChange=change
+            }
+            val block = column()
+            add(block,line,top=8)
+            add(block,control)
+            add(container,block)
+            return ColorBandRow(block,control,value)
+        }
+        fun updateBands(bands: List<ColorBandRow>, clear: Boolean, hue: Int, saturation: Int, brightness: Int) {
+            bands.forEachIndexed { index, (block, band, label) ->
+                block.visibility=if(clear && index<2)View.GONE else View.VISIBLE
+                band.monochrome=clear
+                band.setColor(hue,if(clear)0 else saturation,brightness)
+                label.text=when(index) { 0 -> "$hue°"; 1 -> "$saturation%"; else -> "$brightness%" }
+            }
+        }
         fun paintPreview() {
-            val palette=com.cosmod.launcherglass.util.IconPalette.from(1,values[0],values[1],values[2],darkIcons(),number(SettingsProvider.KEY_ICON_APPEARANCE)==0)
+            val clear=number(SettingsProvider.KEY_ICON_APPEARANCE)==0
+            val base=com.cosmod.launcherglass.util.IconPalette.from(1,values[0],values[1],values[2],darkIcons(),clear)
+            val palette=CustomIconTone.apply(base,bool(CustomIconTone.ENABLED),::number)
             if (number(colorKey) == 1) appearancePreview?.setPaletteOverride(palette)
             else appearancePreview?.refresh()
             previewShape.setColor(palette.background)
             glyph.imageTintList=ColorStateList.valueOf(palette.foreground)
-            val clear=number(SettingsProvider.KEY_ICON_APPEARANCE)==0
+            clearBackdrop.visibility=if(clear)View.VISIBLE else View.GONE
+            glyphControls.visibility=if(bool(CustomIconTone.ENABLED))View.VISIBLE else View.GONE
             if(useCoui) {
                 tint?.isChecked=!clear
                 themePill?.select(if (darkIcons()) 1 else 0)
-                bandGroups.forEachIndexed {index,view ->view.visibility=if(clear && index<2)View.GONE else View.VISIBLE}
             }
             val accent=Color.HSVToColor(floatArrayOf(values[0].toFloat(),if(clear)0f else values[1]/100f,values[2]/100f))
             previewLabel.text=String.format("#%06X",accent and 0xffffff)
             preview.contentDescription=getString(R.string.ui_color_preview,previewLabel.text)
-            bands.forEachIndexed { index,band ->
-                labels[index].setTextColor(if(clear && index<2)secondaryText else primary)
-                band.monochrome=clear
-                band.setColor(values[0],if(clear)0 else values[1],values[2])
-                labels[index].text="${values[index]}${if(index==0) "°" else "%"}"
-            }
+            updateBands(backgroundBands,clear,values[0],values[1],values[2])
+            updateBands(logoBands,clear,number(CustomIconTone.HUE),number(CustomIconTone.SATURATION),
+                number(CustomIconTone.glyphBrightnessKey(clear)))
         }
         fun chooseAppearance(index:Int) {
             if(!updatingUi) {
                 haptic(appearances)
+                backgroundBands.forEach { it.band.commitValue() }
+                logoBands.forEach { it.band.commitValue() }
                 save(SettingsProvider.KEY_ICON_APPEARANCE,index)
                 keys=activeKeys();values=keys.map {number(it)}.toMutableList()
                 paintPreview()
@@ -2295,22 +2637,33 @@ class MainActivity : AppCompatActivity() {
         else (appearances as com.google.android.material.button.MaterialButtonToggleGroup).addOnButtonCheckedListener {_,id,checked ->
             if(checked)chooseAppearance(if(id==appearanceButtons[0].id)0 else 1)
         }
-        listOf(getString(R.string.ui_hue),getString(R.string.ui_saturation),getString(R.string.ui_brightness)).forEachIndexed { index,label ->
-            val line=row()
-            line.addView(text(label,if(useCoui)15f else 14f),LinearLayout.LayoutParams(0,-2,1f))
-            val value=text("",14f,bold=true).apply {setTextColor(primary)}
-            labels.add(value);line.addView(value)
-            val bandGroup=column()
-            bandGroups.add(bandGroup)
-            add(bandGroup,line,10)
-            add(details,bandGroup)
-            if(index<2)gate(bandGroup) { master() && number(SettingsProvider.KEY_ICON_APPEARANCE)==1 }
-            val band=ColorBand(this,index, compact = useCoui).apply {
-                contentDescription=label
-                onChange={ next,commit -> values[index]=next;paintPreview();if(commit)save(keys[index],next) }
+        add(details,text(getString(R.string.ui_custom_icon_background),13f,muted=true,bold=true))
+        listOf(R.string.ui_hue,R.string.ui_saturation,R.string.ui_custom_background_brightness).forEachIndexed { index,label ->
+            backgroundBands+=colorBandRow(details,index,label) { next,commit ->
+                values[index]=next
+                if(commit)save(keys[index],next) else paintPreview()
             }
-            bands.add(band);add(bandGroup,band)
         }
+        add(clearBackdrop,slider(getString(R.string.ui_blur_brightness),CustomIconTone.BACKDROP_BRIGHTNESS,0,100,"%",
+            restore=true,onPreview={paintPreview()}))
+        gate(clearBackdrop){blur() && !colorOnly()}
+        add(details,clearBackdrop)
+        divider(details)
+        add(details,switchRow(getString(R.string.ui_custom_icon_logo_color),CustomIconTone.ENABLED),top=8)
+        listOf(R.string.ui_hue,R.string.ui_saturation,R.string.ui_custom_logo_brightness).forEachIndexed { index,label ->
+            logoBands+=colorBandRow(glyphControls,index,label) { next,commit ->
+                val key=when(index) {
+                    0 -> CustomIconTone.HUE
+                    1 -> CustomIconTone.SATURATION
+                    else -> CustomIconTone.glyphBrightnessKey(number(SettingsProvider.KEY_ICON_APPEARANCE)==0)
+                }
+                if(commit)save(key,next) else {
+                    prefs.edit().putInt(key,next).apply()
+                    paintPreview()
+                }
+            }
+        }
+        add(details,glyphControls)
         refreshers.add {
             keys=activeKeys()
             values=keys.map {number(it)}.toMutableList()
@@ -2376,16 +2729,18 @@ class MainActivity : AppCompatActivity() {
     }
     private fun resetKeys(key: String): List<String> = when (key) {
         AutoIconStyle.BACKGROUND -> AutoIconStyle.switches.keys.toList()+listOf(AutoIconStyle.BLUR_RADIUS,
-            AutoIconStyle.BLUR_LIGHTENING,AutoIconStyle.EDGE_WIDTH,AutoIconStyle.REFRACTION)
+            AutoIconStyle.BLUR_LIGHTENING,AutoIconStyle.EDGE_WIDTH,AutoIconStyle.REFRACTION,AutoIconStyle.EDGE_HIGHLIGHT)
         AutoIconStyle.BLUR -> listOf(key,AutoIconStyle.BLUR_RADIUS)
         AutoIconStyle.TONE -> listOf(key,AutoIconStyle.BLUR_LIGHTENING)
         AutoIconStyle.LOCATIONS -> listOf(key,AutoIconStyle.DRAWER,AutoIconStyle.FOLDER_ICONS)
-        AutoIconStyle.EDGE_WIDTH -> listOf(key,AutoIconStyle.REFRACTION)
+        AutoIconStyle.EDGE_WIDTH -> listOf(key,AutoIconStyle.REFRACTION,AutoIconStyle.EDGE_HIGHLIGHT)
         SettingsProvider.KEY_COLOR_MODE -> listOf(key,
             SettingsProvider.KEY_ICON_COLOR_THEME,
             SettingsProvider.KEY_ICON_APPEARANCE, SettingsProvider.KEY_CLEAR_BRIGHTNESS,
             SettingsProvider.KEY_COLOR_HUE, SettingsProvider.KEY_COLOR_SATURATION, SettingsProvider.KEY_COLOR_BRIGHTNESS) +
-            SettingsProvider.colorKeys(false) + SettingsProvider.colorKeys(true)
+            SettingsProvider.colorKeys(false) + SettingsProvider.colorKeys(true) + CustomIconTone.glyphKeys +
+            listOf(CustomIconTone.ENABLED,CustomIconTone.BACKDROP_BRIGHTNESS)
+        CustomIconTone.ENABLED -> listOf(key)+CustomIconTone.glyphKeys
         SettingsProvider.KEY_APP_WINDOW_TILT -> SettingsProvider.APP_ANIMATION_SWITCHES+
             SettingsProvider.APP_ANIMATION_RANGES.keys
         SettingsProvider.KEY_BLUR_STYLE -> listOf(key,SettingsProvider.KEY_LIQUID_WIDTH,SettingsProvider.KEY_LIQUID_DISTORTION,
@@ -2394,7 +2749,8 @@ class MainActivity : AppCompatActivity() {
             SettingsProvider.KEY_BG_OPACITY, SettingsProvider.KEY_DRAWER_BLUR_ENABLED,
             SettingsProvider.KEY_FOLDER_BLUR_ENABLED, SettingsProvider.KEY_LIVE_FPS, SettingsProvider.KEY_SWIPE_FPS,
             SettingsProvider.KEY_BLUR_SATURATION,SettingsProvider.KEY_BLUR_VIBRANCY,SettingsProvider.KEY_BLUR_LIGHTENING)
-        SettingsProvider.KEY_FOLDER_BLUR_ENABLED -> listOf(key,SettingsProvider.KEY_AUTO_FOLDER_TINT,FolderSettingsKeys.OWN)+FolderSettingsKeys.keys
+        SettingsProvider.KEY_FOLDER_BLUR_ENABLED -> listOf(key,SettingsProvider.KEY_AUTO_FOLDER_TINT,
+            SettingsProvider.KEY_CUSTOM_FOLDER_TRANSPARENT,FolderSettingsKeys.OWN)+FolderSettingsKeys.keys
         com.cosmod.launcherglass.util.LogoColor.ENABLED -> listOf(key)+com.cosmod.launcherglass.util.LogoColor.controls
         SettingsProvider.KEY_DOCK_ENABLED -> listOf(key,SettingsProvider.KEY_DOCK_AUTO_LENGTH,SettingsProvider.KEY_DOCK_SIDE_PADDING,
             SettingsProvider.KEY_DOCK_VERTICAL_PADDING,SettingsProvider.KEY_DOCK_RADIUS,
@@ -2405,6 +2761,7 @@ class MainActivity : AppCompatActivity() {
             SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_WIDTH,SettingsProvider.KEY_PHOTO_WIDGET_LIQUID_DISTORTION)
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS -> listOf(key, SettingsProvider.KEY_CLOCK_WIDGET_OPACITY)
         SettingsProvider.KEY_WEATHER_WIDGET_GLASS -> listOf(key, SettingsProvider.KEY_WEATHER_WIDGET_OPACITY)
+        WidgetSettingsKeys.own -> listOf(key)+WidgetSettingsKeys.keys
         SettingsProvider.KEY_DESIGN_ENABLED -> listOf(key,
             SettingsProvider.KEY_GLYPH_STROKE_WIDTH,
             SettingsProvider.KEY_GLYPH_STROKE_BRIGHTNESS,
@@ -2904,16 +3261,24 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.ui_module_logging_hint)))
         }
         group(R.string.ui_developer_rendering) { controls ->
+            val edgeHighlight = switchRow(getString(R.string.ui_kyant_highlight), SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT,
+                getString(R.string.ui_auto_edge_highlight_hint))
+            gate(edgeHighlight) { number(AutoIconStyle.ENGINE) == 1 }
+            add(controls, edgeHighlight)
             val options = listOf(
                 Triple(R.string.ui_gpu_effects, SettingsProvider.KEY_GPU_EFFECTS, R.string.ui_gpu_effects_hint),
                 Triple(R.string.ui_smooth_swipe_lead, SettingsProvider.KEY_SMOOTH_SWIPE_LEAD, R.string.ui_smooth_swipe_lead_hint),
                 Triple(R.string.ui_disable_edge_optimization, SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION, R.string.ui_disable_edge_optimization_hint),
                 Triple(R.string.ui_optimize_mini_icons, SettingsProvider.KEY_OPTIMIZE_MINI_ICONS, R.string.ui_optimize_mini_icons_hint),
+                Triple(R.string.ui_color_only_small_folder_icons, SettingsProvider.KEY_COLOR_ONLY_SMALL_FOLDER_ICONS,
+                    R.string.ui_color_only_small_folder_icons_hint),
+                Triple(R.string.ui_optimize_folder_rendering, SettingsProvider.KEY_OPTIMIZE_FOLDER_RENDERING,
+                    R.string.ui_optimize_folder_rendering_hint),
                 Triple(R.string.ui_limit_closing_blur, SettingsProvider.KEY_LIMIT_CLOSING_BLUR, R.string.ui_limit_closing_blur_hint),
                 Triple(R.string.ui_scene_drag_backdrop, SettingsProvider.KEY_SCENE_DRAG_BACKDROP, R.string.ui_scene_drag_backdrop_hint)
             )
-            options.forEachIndexed { index, (label, key, hint) ->
-                if (index > 0) divider(controls)
+            options.forEach { (label, key, hint) ->
+                divider(controls)
                 add(controls, switchRow(getString(label), key, getString(hint)))
             }
         }

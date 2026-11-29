@@ -26,9 +26,8 @@ internal object DesktopCells {
     private var horizontal=100
     private var vertical=100
     private var iconScale=100
-    private var profileIconPx=0
-    fun setProfileIconSize(size:Int){profileIconPx=size}
-    var useWorkspaceIconFallback=false
+    private var profileIcon:Icon?=null
+    fun setProfileIconSize(base:Int,applied:Int){profileIcon=Icon(base,applied)}
     private fun number(view:View,name:String)=(NativeIconAccess.field(view,name) as? Number)?.toInt() ?: 0
     private fun dock(view:View)=number(view,"mContainerType")==1
     private fun active(view:View)=PrefsHelper.enabled &&
@@ -38,7 +37,6 @@ internal object DesktopCells {
         val height=bundle.getInt(DesktopSizing.CELL_HEIGHT,100).coerceIn(80,120)
         val scale=bundle.getInt(DesktopSizing.ICON_SCALE,100).coerceIn(100,160)
         val changed=horizontal!=width || vertical!=height || iconScale!=scale
-        if(iconScale!=scale)profileIconPx=0
         horizontal=width;vertical=height;iconScale=scale
         if(changed){
             cells.keys.weakSnapshot().forEach {cell ->
@@ -262,21 +260,24 @@ internal object DesktopCells {
     private fun resizeIcon(view:TextView,rebind:Boolean=true) {
         val cell=(view.parent as? View)?.parent as? View
         val containerType=cell?.let {NativeIconAccess.field(it,"mContainerType") as? Number}?.toInt()
-        val onDesktop=cell!=null && container(cell)===view.parent &&
-            (containerType==1 || (useWorkspaceIconFallback && containerType==0))
+        val onDesktop=cell!=null && container(cell)===view.parent && (containerType==0 || containerType==1)
         val previous=icons[view]
         if(!onDesktop && previous==null)return
         try {
             val current=number(view,"mIconSize")
             if(current<=0)return
-            val base=if(previous?.applied==current)previous.base else current
-            val percent=if(onDesktop && PrefsHelper.enabled)iconScale else 100
+            val profile=profileIcon
+            val base=when {
+                previous?.applied==current -> previous.base
+                onDesktop && profile?.applied==current -> profile.base
+                else -> current
+            }
+            val percent=if(onDesktop && active(view) && FeaturePolicy.layout)iconScale else 100
             val metrics=cell?.let {cells[it]}
             val width=metrics?.actualWidth ?: cell?.let {number(it,"mCellWidth")} ?: 0
             val height=metrics?.actualHeight ?: cell?.let {number(it,"mCellHeight")} ?: 0
             val available=listOf(width,height).filter {it>0}.minOrNull() ?: view.resources.displayMetrics.widthPixels/4
-            val target=if(onDesktop && percent!=100 && profileIconPx>0)profileIconPx
-                else DesktopSizing.iconPixels(base,percent,available,(8*view.resources.displayMetrics.density).toInt())
+            val target=DesktopSizing.iconPixels(base,percent,available,(8*view.resources.displayMetrics.density).toInt())
             if(onDesktop)icons[view]=Icon(base,target)else icons.remove(view)
             if(current==target)return
             HookReflection.setIntField(view,"mIconSize",target)

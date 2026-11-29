@@ -140,6 +140,10 @@
     <string name="ui_photo_widget_tint">Цвет иконок</string>
 
     <string name="ui_optimize_mini_icons">Мини-иконки в папках: 30 FPS</string>
+    <string name="ui_color_only_small_folder_icons">Мини-иконки маленьких папок: только цвет</string>
+    <string name="ui_color_only_small_folder_icons_hint">У мини-иконок папок 1×1 полупрозрачная подложка. При открытии она плавно переходит в стекло.</string>
+    <string name="ui_optimize_folder_rendering">Оптимизация отрисовки папок</string>
+    <string name="ui_optimize_folder_rendering_hint">Пропускает лишние обновления блюра в открытой папке в покое и по возможности заранее готовит её контур.</string>
     <string name="ui_optimize_mini_icons_hint">Ограничивает обновление маленьких иконок в папках 1×1 и мелких миниатюр в больших папках до 30 FPS. Блюр сохраняется, преломление для этих миниатюр отключается. Крупные иконки соблюдают общий лимит блюра; если он ниже 30 FPS, миниатюры тоже соблюдают его.</string>
     <string name="ui_artwork_icons">Иконки без подложки (эксперимент)</string>
     <string name="ui_artwork_transparency">Прозрачность окраски</string>
@@ -275,6 +279,9 @@
     <string name="ui_mode_kyant">Liquid Glass (Kyant)</string>
     <string name="ui_mode_kyant_hint">Спокойный центр, мягкое преломление и блик по краям.</string>
     <string name="ui_kyant_highlight">Блик на кромке</string>
+    <string name="ui_auto_edge_highlight_hint">Подсвечивает кромку иконок Liquid в режиме «Авто».</string>
+    <string name="ui_dock_live_blur">Живое размытие дока</string>
+    <string name="ui_dock_blur_fps">Частота размытия дока</string>
     <string name="ui_kyant_magnifier">Объёмная линза Magnifier</string>
     <string name="ui_kyant_basic">Базовая линза</string>
     <string name="ui_kyant_control_center">Линза Control Center</string>

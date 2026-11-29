@@ -12,13 +12,14 @@ internal object WallpaperProfiles {
     private val excluded=setOf(SettingsProvider.KEY_ENABLED,SettingsProvider.KEY_DEVELOPER_MODE,
         SettingsProvider.KEY_HIDE_HOME_GESTURE_BAR,SettingsProvider.KEY_SCENE_DRAG_BACKDROP,SettingsProvider.KEY_STATIC_ANIMATION_BLUR,SettingsProvider.KEY_MODULE_LOGGING,
         SettingsProvider.KEY_GPU_EFFECTS,SettingsProvider.KEY_DOCK_BLUR_HEIGHT,SettingsProvider.KEY_DOCK_BLUR_Y,SettingsProvider.KEY_MUSIC_ISLAND_EXPANSION,
-        SettingsProvider.KEY_HAZE_ENABLED,SettingsProvider.KEY_BLUR_TRANSPARENCY,
+        SettingsProvider.KEY_HAZE_ENABLED,SettingsProvider.KEY_BLUR_TRANSPARENCY,SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT,
         SettingsProvider.KEY_MUSIC_ISLAND_BLUR,SettingsProvider.KEY_MUSIC_ISLAND_GLOW,
         SettingsProvider.KEY_MUSIC_ISLAND_OUTER,SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_X,SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_Y,
         SettingsProvider.KEY_MUSIC_ISLAND_RADIUS,
 
         SettingsProvider.KEY_LIMIT_CLOSING_BLUR,
         SettingsProvider.KEY_DISABLE_EDGE_OPTIMIZATION,SettingsProvider.KEY_OPTIMIZE_MINI_ICONS,
+        SettingsProvider.KEY_COLOR_ONLY_SMALL_FOLDER_ICONS,SettingsProvider.KEY_OPTIMIZE_FOLDER_RENDERING,
         SettingsProvider.KEY_SWIPE_LEAD,
         SettingsProvider.KEY_SMOOTH_SWIPE_LEAD)+
         SettingsProvider.APP_ANIMATION_SWITCHES+SettingsProvider.APP_ANIMATION_RANGES.keys+

@@ -4,6 +4,7 @@ import android.graphics.*
 import android.os.Build
 import android.view.View
 import com.cosmod.launcherglass.util.GlassVolume
+import com.cosmod.launcherglass.util.LiveBlurEngine
 import com.cosmod.launcherglass.util.WallpaperHelper
 import com.cosmod.launcherglass.bridge.HookReflection
 
@@ -33,21 +34,20 @@ internal class DockRenderer {
     private var staticScreenWidth=0
     private var staticScreenHeight=0
     private val solid:Shader=LinearGradient(0f,0f,1f,0f,Color.WHITE,Color.WHITE,Shader.TileMode.CLAMP)
-    // A live wallpaper changes every frame; the plate may follow it at 30 Hz
-    // without the recorder rebuilding a full plate on each display frame.
-    private val plateClock=SampleFrameClock()
+    private var waitingForSample=false
     fun reset(){lastWallpaper=null;staticWallpaper=null;staticSource=null;sampledWallpaper=null;sampledSource=null;sampledStyle=null;keyWallpaper=null;keyGeneration=0;keyRect.setEmpty();keyRadius=Float.NaN;keySource=null;keyStyle=null;keyPrefs=0;keyRevision=Long.MIN_VALUE;plate.discardDisplayList()}
     fun draw(canvas:Canvas, view:View, rect:Rect, path:Path?, radius:Float, alpha:Float):Boolean {
         val style=DockSettings.style().copy(extendedLens=true)
         val w=rect.width();val h=rect.height()
         if(w<=0 || h<=0)return false
         val clear=IconMaterialRenderer.clearGlass(style)
+        val live=DockMaterial.liveBlurEnabled()
         val current=if(!clear)WallpaperHelper.getDockWallpaper(view.context)?.takeUnless {it.isRecycled} else null
         var wallpaper=if(clear)null else (current ?: lastWallpaper?.takeUnless {it.isRecycled}) ?: return false
         if(current!=null && !current.isRecycled)lastWallpaper=current
         var source=wallpaper?.let {
             val dm=view.resources.displayMetrics
-            if(!WallpaperHelper.isLiveWallpaper(view.context)){
+            if(!live){
                 if(staticWallpaper!==it || staticBounds!=rect || staticScreenWidth!=dm.widthPixels || staticScreenHeight!=dm.heightPixels){
                     // Resolve resting layout coordinates, ignoring OEM unlock,
                     // launch and press transforms. Those move the retained dock
@@ -69,22 +69,28 @@ internal class DockRenderer {
                 WallpaperFootprint.source(it,dm.widthPixels,dm.heightPixels,screen)
             }
         }
-        // Retain the resting crop as well as its pixels. The hotseat's OEM
-        // scale/translation animates this layer; resampling that transform
-        // during a static flight magnifies the blur and registers new GPU
-        // resources on the same RenderThread as the opening app snapshot.
-        if(com.cosmod.launcherglass.util.LiveBlurEngine.freezeAnimationWallpaper &&
-            sampledStyle==style && sampleWidth==w && sampleHeight==h && sampledWallpaper?.isRecycled==false){
+        if (!live && LiveBlurEngine.freezeAnimationWallpaper && sampledStyle==style &&
+            sampleWidth==w && sampleHeight==h && sampledWallpaper?.isRecycled==false) {
             wallpaper=sampledWallpaper
             source=sampledSource
         }
         if(canvas.isHardwareAccelerated){
             val now=System.nanoTime()
-            val fps=PrefsHelper.liveFps.coerceIn(1,60)
+            val fps=PrefsHelper.dockBlurFps
             val changed=sampledWallpaper!==wallpaper || sampledSource!=source
-            if(changed && WallpaperHelper.isLiveWallpaper(view.context) && sampledStyle==style && sampleWidth==w && sampleHeight==h &&
-                sampledWallpaper?.isRecycled==false && sampleClock.remainingNs(now,fps)>0L){
+            val remaining=sampleClock.remainingNs(now,fps)
+            if(changed && live && sampledStyle==style && sampleWidth==w && sampleHeight==h &&
+                sampledWallpaper?.isRecycled==false && remaining>0L){
                 wallpaper=sampledWallpaper;source=sampledSource
+                if(!waitingForSample){
+                    waitingForSample=true
+                    val weak=java.lang.ref.WeakReference(view)
+                    view.postDelayed({
+                        waitingForSample=false
+                        weak.get()?.takeIf {it.isAttachedToWindow && it.isShown && DockMaterial.liveBlurEnabled()}
+                            ?.let(DockMaterial::requestSample)
+                    },(remaining+999_999L)/1_000_000L)
+                }
             }else if(changed || sampledStyle!=style || sampleWidth!=w || sampleHeight!=h){
                 sampledWallpaper=wallpaper;sampledSource=source?.let(::RectF);sampledStyle=style
                 sampleWidth=w;sampleHeight=h;sampleClock.record(now,fps)
@@ -98,15 +104,11 @@ internal class DockRenderer {
             val structureChanged=keyRect!=rect || keyRadius!=radius || keyStyle!=style || keyPrefs!=prefsKey ||
                 keyRevision!=SurfaceMaterial.geometryRevision
             val changed=keyWallpaper!==wallpaper || keyGeneration!=generation || keySource!=source || structureChanged
-            val liveWallpaper=WallpaperHelper.isLiveWallpaper(view.context)
-            val nowNs=System.nanoTime()
-            // Geometry/settings must never wait for a wallpaper FPS slot.
-            // Static content changes only on invalidation; apply that event now.
-            val due=structureChanged || !liveWallpaper || plateClock.remainingNs(nowNs,30)==0L
-            if((changed && due) || !plate.hasDisplayList()){
+            if(changed || !plate.hasDisplayList()){
                 if(structureChanged && com.cosmod.launcherglass.util.GlassLogger.enabled)
                     com.cosmod.launcherglass.util.GlassLogger.animation("Dock", "Recording plate: rect=$rect radius=$radius optics=${style.kyant} source=$source image=${wallpaper?.width}x${wallpaper?.height} hardware=${canvas.isHardwareAccelerated}")
-                android.os.Trace.beginSection("CherryPick.dockRecord")
+                val liveFlight = live && LiveBlurEngine.isDockFlightActive
+                android.os.Trace.beginSection(if (liveFlight) "CherryPick.dockLiveFlight" else "CherryPick.dockRecord")
                 plate.setPosition(0,0,w,h)
                 val recording=plate.beginRecording(w,h)
                 try {
@@ -116,7 +118,6 @@ internal class DockRenderer {
                 keyWallpaper=wallpaper;keyGeneration=generation;keyRect.set(rect);keyRadius=radius
                 keySource=source?.let(::RectF);keyStyle=style;keyPrefs=prefsKey
                 keyRevision=SurfaceMaterial.geometryRevision
-                plateClock.record(nowNs,if(liveWallpaper)30 else 1)
             }
             plate.alpha=alpha.coerceIn(0f,1f)
             val saved=canvas.save()
@@ -129,6 +130,7 @@ internal class DockRenderer {
         val w=rect.width();val h=rect.height()
         val style=if(style.kyant!=null && radius>0f)
             style.copy(cornerField=GlassGeometry.contourField(contourMask(w,h,radius,shape,rect)))else style
+        val lensStyle=style.withoutEdgeHighlight()
         val saved=if(alpha<.999f)canvas.saveLayerAlpha(RectF(rect),(alpha.coerceIn(0f,1f)*255).toInt()) else canvas.save()
         try {
             canvas.clipPath(shape)
@@ -139,9 +141,9 @@ internal class DockRenderer {
                 val localRect=RectF(0f,0f,w.toFloat(),h.toFloat())
                 val gpu=if(style.kyant!=null && PrefsHelper.gpuEffects && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT>=33){
                     val l=lens ?: LiquidGlassShader.create().also {lens=it}
-                    l?.update(image,solid,source,w,h,style.filter,(radius/minOf(w,h)).coerceIn(0f,.5f),style)
+                    l?.update(image,solid,source,w,h,style.filter,(radius/minOf(w,h)).coerceIn(0f,.5f),lensStyle)
                 }else if(style.kyant!=null && (!PrefsHelper.gpuEffects || !canvas.isHardwareAccelerated))
-                    CpuLiquidGlass.shader(image,contourMask(w,h,radius,shape,rect),w,h,source,(radius/minOf(w,h)).coerceIn(0f,.5f),style)
+                    CpuLiquidGlass.shader(image,contourMask(w,h,radius,shape,rect),w,h,source,(radius/minOf(w,h)).coerceIn(0f,.5f),lensStyle)
                 else null
                 if(com.cosmod.launcherglass.util.GlassLogger.enabled)
                     com.cosmod.launcherglass.util.GlassLogger.animationLimited("Dock","lensDraw",500) {"Lens=${gpu!=null} field=${style.cornerField?.width}x${style.cornerField?.height} finish=${style.finish}"}
@@ -171,6 +173,12 @@ internal class DockRenderer {
             if(!DockSettings.auto && PrefsHelper.gradientOpacity>0){
                 paint.color=Color.WHITE;paint.shader=GlassVolume.shader(h.toFloat(),PrefsHelper.gradientOpacity)
                 canvas.drawRect(0f,0f,w.toFloat(),h.toFloat(),paint);paint.shader=null
+            }
+            val highlight=style.kyant?.highlight ?: 0
+            if(highlight>0){
+                val rim=GlassGeometry.rim(contourMask(w,h,radius,shape,rect),edgeOnly=true,opacity=highlight,optical=true)
+                paint.color=Color.WHITE
+                canvas.drawBitmap(rim,null,Rect(0,0,w,h),paint)
             }
         } finally {canvas.restoreToCount(saved)}
         // Draw a directional antialiased contour directly at device resolution.
