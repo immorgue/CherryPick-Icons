@@ -111,6 +111,7 @@ internal class DockLayer private constructor(owner:ViewGroup,root:ViewGroup,
         }
     }
     override fun onDraw(canvas:Canvas){
+        com.cosmod.launcherglass.util.ZoomFix.track(this)
         val owner=owner.get() ?: return
         val save=canvas.save()
         try {canvas.concat(pose);paintDock(owner,canvas)}finally{canvas.restoreToCount(save)}

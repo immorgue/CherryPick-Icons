@@ -82,7 +82,9 @@ object IconMaterialRenderer {
     data class Binding(val view:View,val drawable:Drawable,val local:RectF,val screenW:Int,val screenH:Int,val mini:Boolean=false,val alpha:Int=255,val lift:Boolean=true,val foreign:Boolean=false,val origin:View?=DragPreviewMaterial.sourceContext(),val previewPage:PreviewPagePose?=null)
     private class Sampler(val node:RenderNode,var material:Material,var local:RectF,var screenW:Int,var screenH:Int,var style:GlassStyle){
         val world=Matrix()
+        // While the wallpaper zoom is in flight the cached world pose is stale: force a resample.
         var worldValid=false
+            get()=field && !com.cosmod.launcherglass.util.ZoomFix.active()
         var scroll=Float.NaN
         var plateNode:RenderNode?=null
         var previewPage:PreviewPagePose?=null
@@ -458,6 +460,9 @@ object IconMaterialRenderer {
     }
 
     private fun sampleFps(workspace:Boolean,mini:Boolean):Int {
+        // Follow the wallpaper zoom at full rate. Folder mini icons keep their own cap: dozens
+        // of them, each a few dp wide, where the zoom's shift is invisible.
+        if(!mini && com.cosmod.launcherglass.util.ZoomFix.active())return 120
         val boost=workspace && com.cosmod.launcherglass.util.LiveBlurEngine.canBoostWorkspaceSamples &&
             !NativeSurfaceLive.isSampling
         return MiniIconRefresh.fps(if(boost)PrefsHelper.swipeFps else PrefsHelper.liveFps,mini,PrefsHelper.optimizeMiniIcons)
@@ -1189,7 +1194,8 @@ object IconMaterialRenderer {
 }
 
 internal object WallpaperFootprint {
-    fun source(bitmap:Bitmap,screenW:Int,screenH:Int,rect:RectF):RectF {
+    fun source(bitmap:Bitmap,screenW:Int,screenH:Int,rawRect:RectF):RectF {
+        val rect=com.cosmod.launcherglass.util.ZoomFix.adjust(rawRect,screenW,screenH)
         val scale=maxOf(screenW.toFloat()/bitmap.width,screenH.toFloat()/bitmap.height)
         val offset=BackdropCoordinates.offset(bitmap) ?: ((bitmap.width-screenW/scale).coerceAtLeast(0f)*com.cosmod.launcherglass.util.LiveBlurEngine.wallpaperScrollRatio)
         // Preserve the complete footprint while the View crosses the viewport.
