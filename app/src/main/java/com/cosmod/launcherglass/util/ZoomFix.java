@@ -326,6 +326,7 @@ public final class ZoomFix {
             } catch (Throwable t) {
                 Log.w(TAG, "async hook failed", t);
             }
+            KeepDisplayLists.install();
             Log.i(TAG, "installed");
         } catch (Throwable t) {
             Log.w(TAG, "install failed", t);
