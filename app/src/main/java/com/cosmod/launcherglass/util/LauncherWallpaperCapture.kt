@@ -128,10 +128,23 @@ object LauncherWallpaperCapture {
         }
         return captureGate.ready()
     }
-    private fun keyguardLocked() = try {
-        (WallpaperHelper.appContext?.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
-            ?.isKeyguardLocked ?: true
-    } catch (_: Throwable) { true }
+    // isKeyguardLocked is a synchronous binder call into system_server, and this is asked
+    // on every home frame while waiting for the unlock - exactly when system_server is
+    // busiest: an off-CPU profile of the launcher's main thread showed three of these calls
+    // inside the first 25 ms after an unlock, ~1 ms each. One answer serves 40 ms; a stale
+    // "locked" only delays the capture by that much. Errors still count as locked.
+    private var keyguardAtMs = -1L
+    private var keyguardValue = true
+    private fun keyguardLocked(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (keyguardAtMs >= 0 && now - keyguardAtMs < 40) return keyguardValue
+        keyguardValue = try {
+            (WallpaperHelper.appContext?.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
+                ?.isKeyguardLocked ?: true
+        } catch (_: Throwable) { true }
+        keyguardAtMs = now
+        return keyguardValue
+    }
     internal fun acceptsCapture(epoch: Long) = captureGate.accepts(epoch)
 
     fun onScreenOff() {
