@@ -303,6 +303,7 @@ public final class ZoomFix {
                 m.setAccessible(true);
                 fMirror = m;
                 UnlockAnimCut.install(cl);
+                FolderBlurKeep.install(cl);
                 HookReflection.findAndHookMethod(dc, "setBlur", float.class, boolean.class,
                         new HookCallback() {
                             @Override

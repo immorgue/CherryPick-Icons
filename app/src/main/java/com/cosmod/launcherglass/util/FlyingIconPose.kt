@@ -53,8 +53,12 @@ internal object FlyingIconPose {
 
     fun upperIconFollow(row: Float): Float = smooth((-row - .12f) / .48f)
 
+    // Behind an open folder the native blur is already 1 and must stay there: the clamp
+    // started it at 0, so the folder's frosted backdrop vanished as an app launched from it
+    // and again when the app was minimised back into it.
     fun workspaceBlur(nativeBlur: Float, progress: Float): Float =
-        minOf(nativeBlur, smooth((progress - .04f) / .50f))
+        if (FolderBlurKeep.keep()) nativeBlur
+        else minOf(nativeBlur, smooth((progress - .04f) / .50f))
 
     private fun smooth(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
