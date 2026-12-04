@@ -465,18 +465,47 @@ object IconMaterialRenderer {
     private fun sampleFps(binding:Binding?):Int = sampleFps(
         binding!=null && com.cosmod.launcherglass.util.LiveBlurEngine.canBoostWorkspaceSamples &&
             isWorkspaceSample(binding.view,binding.origin),binding?.mini==true)
-    internal fun isWorkspaceSample(view:View?,origin:View?,workspace:View?=null):Boolean {
-        if(origin!=null)return false
-        var owner=view
+    // Asked several times per frame for every glass sampler (updateSamplers, samplerEffect,
+    // usesLayout). The walk ran up to five substring searches on each of up to 24 ancestors'
+    // class names: simpleperf put String.indexOf at ~5% of the launcher's main thread, its top
+    // self-time symbol. A class's verdict never changes, so it is computed once per class, and
+    // on the main thread the nearest workspace ancestor of a view is reused for 4 ms (the
+    // ancestor chain does not change inside a frame). Same rules, same order, same bound.
+    private const val VIEW_OTHER=0
+    private const val VIEW_STOP=1
+    private const val VIEW_WORKSPACE=2
+    private val viewKind=object:ClassValue<Int>(){
+        override fun computeValue(type:Class<*>):Int {
+            val name=type.name
+            if(name.contains("DragView") || name.contains("FolderPagedView"))return VIEW_STOP
+            if(name.contains("Workspace") && !name.contains("Recents") && !name.contains("Task"))return VIEW_WORKSPACE
+            return VIEW_OTHER
+        }
+    }
+    private val noWorkspace=Any()
+    private val workspaceOwner=java.util.IdentityHashMap<View,Any>(256)
+    private var workspaceOwnerStampNs=0L
+    private fun nearestWorkspace(view:View):Any {
+        var owner:View?=view
         repeat(24){
-            val current=owner ?: return false
-            val name=current.javaClass.name
-            if(name.contains("DragView") || name.contains("FolderPagedView"))return false
-            if(name.contains("Workspace") && !name.contains("Recents") && !name.contains("Task"))
-                return workspace==null || current===workspace
+            val current=owner ?: return noWorkspace
+            when(viewKind.get(current.javaClass)){
+                VIEW_STOP->return noWorkspace
+                VIEW_WORKSPACE->return current
+            }
             owner=current.parent as? View
         }
-        return false
+        return noWorkspace
+    }
+    internal fun isWorkspaceSample(view:View?,origin:View?,workspace:View?=null):Boolean {
+        if(origin!=null || view==null)return false
+        val found=if(Looper.myLooper()===Looper.getMainLooper()){
+            val now=System.nanoTime()
+            if(now-workspaceOwnerStampNs>4_000_000L){workspaceOwner.clear();workspaceOwnerStampNs=now}
+            workspaceOwner.getOrPut(view){nearestWorkspace(view)}
+        }else nearestWorkspace(view)
+        if(found===noWorkspace)return false
+        return workspace==null || found===workspace
     }
     @Synchronized fun updateSamplers(view:View,wallpaper:Bitmap?,transform:Matrix?=null,nowNs:Long=System.nanoTime(),
         correctWorkspacePose:Boolean=false):Boolean {
