@@ -302,6 +302,7 @@ public final class ZoomFix {
                 Field m = dc.getDeclaredField("mMirrorScale");
                 m.setAccessible(true);
                 fMirror = m;
+                UnlockAnimCut.install(cl);
                 HookReflection.findAndHookMethod(dc, "setBlur", float.class, boolean.class,
                         new HookCallback() {
                             @Override
