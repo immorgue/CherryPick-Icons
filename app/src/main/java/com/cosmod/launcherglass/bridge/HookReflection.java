@@ -200,12 +200,65 @@ public final class HookReflection {
     return narrower;
   }
 
+  // callMethod runs many times a frame from the draw and pre-draw hooks. The map path
+  // below allocates a Signature, a cloned argument array, a list and capturing lambdas on
+  // every call, and a cached miss built a fresh IllegalArgumentException (message plus a
+  // full stack walk) each time, which the callers catch and drop: several draw paths probe
+  // a method the ColorOS class does not have. simpleperf on the launcher's main thread put
+  // Throwable.fillInStackTrace at ~15%. A hit is now a ClassValue read and an identity scan
+  // of a small copy-on-write array; a known miss throws one shared stackless exception.
+  private static final class BestMatch {
+    final String name;
+    final Class<?>[] args;
+    final Method method; // null = no such method
+    BestMatch(String name, Class<?>[] args, Method method) {
+      this.name = name;
+      this.args = args;
+      this.method = method;
+    }
+  }
+
+  private static final class BestMatches {
+    volatile BestMatch[] entries = new BestMatch[0];
+  }
+
+  private static final ClassValue<BestMatches> bestMatches = new ClassValue<>() {
+    @Override
+    protected BestMatches computeValue(Class<?> type) {
+      return new BestMatches();
+    }
+  };
+
+  private static final IllegalArgumentException MISSING_METHOD =
+      new IllegalArgumentException("Method not found (cached miss)") {
+        @Override
+        public synchronized Throwable fillInStackTrace() {
+          return this;
+        }
+      };
+
   public static Method findMethodBestMatch(Class<?> type, String name, Class<?>... args) {
-    Signature key = new Signature(name, false, Arrays.asList(args.clone()));
-    return methods.computeIfAbsent(type, k -> new ConcurrentHashMap<>())
-        .computeIfAbsent(key, k -> lookupBest(type, name, args))
-        .orElseThrow(() -> new IllegalArgumentException(
-            "Method " + type.getName() + "." + name + Arrays.toString(args)));
+    BestMatches table = bestMatches.get(type);
+    outer:
+    for (BestMatch e : table.entries) {
+      if (!e.name.equals(name) || e.args.length != args.length) continue;
+      for (int i = 0; i < args.length; i++) if (e.args[i] != args[i]) continue outer;
+      if (e.method == null) throw MISSING_METHOD;
+      return e.method;
+    }
+    Method found = lookupBest(type, name, args).orElse(null);
+    synchronized (table) {
+      BestMatch[] old = table.entries;
+      if (old.length < 64) {
+        BestMatch[] next = Arrays.copyOf(old, old.length + 1);
+        next[old.length] = new BestMatch(name, args.clone(), found);
+        table.entries = next;
+      }
+    }
+    if (found == null)
+      throw new IllegalArgumentException(
+          "Method " + type.getName() + "." + name + Arrays.toString(args));
+    return found;
   }
 
   private static Optional<Method> lookupBest(Class<?> type, String name, Class<?>[] args) {
