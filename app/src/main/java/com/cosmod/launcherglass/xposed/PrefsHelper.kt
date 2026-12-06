@@ -25,6 +25,10 @@ object PrefsHelper {
         internal set
     @Volatile var glassFinish = GlassFinish()
         internal set
+    @Volatile var christmas = ChristmasGlass.read()
+        internal set
+    @Volatile internal var iconSnow: WeatherSnow.Texture? = null
+        private set
     @Volatile var bgOpacity: Int = SettingsDefaults.integer(SettingsProvider.KEY_BG_OPACITY)
     @Volatile var blurEnabled: Boolean = SettingsDefaults.boolean(SettingsProvider.KEY_BLUR_ENABLED)
     @Volatile var smoothSwipeLead=false
@@ -84,12 +88,14 @@ object PrefsHelper {
     @Volatile var liquidDistortion=SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_DISTORTION)
     val colorOnly:Boolean get()=blurStyle==SettingsProvider.BLUR_STYLE_COLOR
     @Volatile private var autoIconBackdrop=true
-    val iconBackdropEnabled:Boolean get()=com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled && autoIconBackdrop)
+    val iconBackdropEnabled:Boolean get()=com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,
+        blurEnabled && (autoIconBackdrop || blurStyle==SettingsProvider.BLUR_STYLE_CHRISTMAS))
     val backdropEnabled:Boolean get()=(dockEnabled && DockSettings.needsOwnBackdrop) ||
-        (folderBlurEnabled && FolderSettings.needsTransparentBackdrop) ||
-        com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,blurEnabled && (FeaturePolicy.icons || folderBlurEnabled || dockEnabled || widgetGlassEnabled),
-            iconPalette.autoLook<0 && FolderSettings.own && folderBlurEnabled)
-    val kyantGlass:Boolean get()=blurStyle!=SettingsProvider.BLUR_STYLE_COLOR && android.os.Build.VERSION.SDK_INT>=33
+        (folderBlurEnabled && (FolderSettings.needsTransparentBackdrop || FolderSettings.needsOwnBackdrop)) ||
+        com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,
+            blurEnabled && (FeaturePolicy.icons || folderBlurEnabled || dockEnabled || widgetGlassEnabled))
+    val kyantGlass:Boolean get()=blurStyle!=SettingsProvider.BLUR_STYLE_COLOR &&
+        blurStyle!=SettingsProvider.BLUR_STYLE_CHRISTMAS && android.os.Build.VERSION.SDK_INT>=33
     val liquidGlass:Boolean get()=blurStyle!=SettingsProvider.BLUR_STYLE_FROSTED && kyantGlass
     @Volatile var kyant=KyantOptics.read()
     @Volatile var swipeFps=SettingsDefaults.integer(SettingsProvider.KEY_SWIPE_FPS)
@@ -133,12 +139,17 @@ object PrefsHelper {
     internal fun backdropFilter(vibrancy:Int,palette:com.cosmod.launcherglass.util.IconPalette,useAutoPreset:Boolean=true,
         useIconClearBrightness:Boolean=true):android.graphics.ColorMatrixColorFilter? {
         if(useAutoPreset && palette.autoDark)when(palette.autoLook){
-            com.cosmod.launcherglass.util.AutoIconStyle.CLEAR -> return clearDarkBackdrop
+            AutoIconStyle.CLEAR -> if(!useIconClearBrightness || palette.clearBackdropBrightness>=100)return clearDarkBackdrop
             com.cosmod.launcherglass.util.AutoIconStyle.TINTED -> return null
         }
-        if (useIconClearBrightness && palette.custom && palette.clear && palette.autoLook < 0 && palette.clearBackdropBrightness < 100) {
-            val scale = com.cosmod.launcherglass.util.CustomIconTone.backdropScale(palette.clearBackdropBrightness)
-            return android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(scale, scale, scale, 1f) })
+        if (useIconClearBrightness && palette.custom && palette.clear && palette.clearBackdropBrightness < 100) {
+            val darkClear=useAutoPreset && palette.autoLook==AutoIconStyle.CLEAR && palette.autoDark
+            val scale=com.cosmod.launcherglass.util.CustomIconTone.backdropScale(palette.clearBackdropBrightness)
+            return android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply {
+                if(darkClear)setSaturation(.5f)
+                val brightness=if(darkClear)scale*.58f else scale
+                postConcat(android.graphics.ColorMatrix().apply { setScale(brightness,brightness,brightness,1f) })
+            })
         }
         val colorize=palette.custom && !palette.clear
         return if (!colorize || vibrancy>=100) null else {
@@ -247,6 +258,8 @@ object PrefsHelper {
             DesktopGeometry.load(bundle)
 
             val newEnabled = bundle.getBoolean(SettingsProvider.KEY_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_ENABLED))
+            val newIconSnow = if (newEnabled && AutoIconStyle.enabled(bundle, AutoIconStyle.ICON_SNOW))
+                WeatherSnow.load(context) else null
             val autoAppearance=bundle.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1
             val newAutoIconBackdrop=!autoAppearance || AutoIconStyle.enabled(bundle,AutoIconStyle.BACKGROUND)
             val toneEnabled=autoAppearance || bundle.getBoolean(SettingsProvider.KEY_BLUR_TONE_ENABLED,true)
@@ -273,15 +286,21 @@ object PrefsHelper {
                 val key=com.cosmod.launcherglass.util.AutoIconStyle.MATERIAL
                 com.cosmod.launcherglass.util.AutoIconStyle.materialMode(bundle.getInt(key,1),android.os.Build.VERSION.SDK_INT>=33)
             }else com.cosmod.launcherglass.util.MaterialMode.normalize(bundle.getInt(SettingsProvider.KEY_BLUR_STYLE, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_STYLE)))
+                .let {if(it==SettingsProvider.BLUR_STYLE_CHRISTMAS && android.os.Build.VERSION.SDK_INT<33)SettingsProvider.BLUR_STYLE_FROSTED else it}
+            val newChristmas=ChristmasGlass.read(bundle)
+            val christmasChanged=newChristmas!=christmas
             fun transparency(mode:Int)=com.cosmod.launcherglass.util.MaterialMode.blurTransparency(mode,autoAppearance,developer,
-                bundle.getInt(SettingsProvider.KEY_BLUR_TRANSPARENCY,SettingsDefaults.integer(SettingsProvider.KEY_BLUR_TRANSPARENCY)))
+                bundle.getInt(SettingsProvider.KEY_BLUR_TRANSPARENCY,SettingsDefaults.integer(SettingsProvider.KEY_BLUR_TRANSPARENCY)),
+                AutoIconStyle.value(bundle,AutoIconStyle.TRANSPARENCY))
             val newGpuEffects=!developer || bundle.getBoolean(SettingsProvider.KEY_GPU_EFFECTS,true)
             val newLimitClosingBlur=!developer || bundle.getBoolean(SettingsProvider.KEY_LIMIT_CLOSING_BLUR,true)
             val backendChanged=newGpuEffects!=gpuEffects
             val newSmoothSwipeLead=developer && bundle.getBoolean(SettingsProvider.KEY_SMOOTH_SWIPE_LEAD,false)
             val newGlassFinish = GlassFinish(
                 transparency(newBlurStyle),
-                (autoAppearance || developer) && android.os.Build.VERSION.SDK_INT >= 33 && bundle.getBoolean(SettingsProvider.KEY_HAZE_ENABLED, false))
+                (autoAppearance || developer) && android.os.Build.VERSION.SDK_INT >= 33 && bundle.getBoolean(SettingsProvider.KEY_HAZE_ENABLED, false),
+                AutoIconStyle.bloomStrength(bundle),AutoIconStyle.value(bundle,AutoIconStyle.BLOOM_SPREAD),
+                AutoIconStyle.value(bundle,AutoIconStyle.BLOOM_LAYER))
             val oldBlurTransparency=glassFinish.transparency
             val finishChanged = newGlassFinish != glassFinish
             val newSwipeLead=bundle.getBoolean(SettingsProvider.KEY_SWIPE_LEAD,SettingsDefaults.boolean(SettingsProvider.KEY_SWIPE_LEAD))
@@ -313,12 +332,14 @@ object PrefsHelper {
                 newPhotoWidgetWidth!=photoWidgetLiquidWidth || newPhotoWidgetDistortion!=photoWidgetLiquidDistortion ||
                 newClockWidget != clockWidget || newWeatherWidget != weatherWidget || newMatchWidgetOpacity != matchWidgetIconOpacity ||
                 newWidgetKyant != widgetKyant
-            val newBlurRadius = if(autoAppearance)AutoIconStyle.blurRadius(bundle) else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
+            val newBlurRadius = if(newBlurStyle==SettingsProvider.BLUR_STYLE_CHRISTMAS)newChristmas.blurRadius
+                else if(autoAppearance)AutoIconStyle.blurRadius(bundle) else if (bundle.getBoolean(SettingsProvider.KEY_BLUR_RADIUS_ENABLED,true))
                 bundle.getInt(SettingsProvider.KEY_BLUR_RADIUS, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_RADIUS)).coerceIn(0,50) else 0
             val newBlurMode = bundle.getInt(SettingsProvider.KEY_BLUR_MODE, SettingsDefaults.integer(SettingsProvider.KEY_BLUR_MODE))
             val blurStyleChanged=newBlurStyle!=blurStyle
             val colorOnlyChanged=(newBlurStyle==SettingsProvider.BLUR_STYLE_COLOR)!=colorOnly
-            val newBlurQuality=if(developer)bundle.getInt(SettingsProvider.KEY_BLUR_QUALITY,SettingsDefaults.integer(SettingsProvider.KEY_BLUR_QUALITY)).coerceIn(0,100)else 0
+            val newBlurQuality=if(developer)
+                bundle.getInt(SettingsProvider.KEY_BLUR_QUALITY,SettingsDefaults.integer(SettingsProvider.KEY_BLUR_QUALITY)).coerceIn(0,100)else 0
             val newLiquidWidth=bundle.getInt(SettingsProvider.KEY_LIQUID_WIDTH,SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_WIDTH)).coerceIn(0,100)
             val newLiquidDistortion=bundle.getInt(SettingsProvider.KEY_LIQUID_DISTORTION,SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_DISTORTION)).coerceIn(0,300)
             val newKyant=if(autoAppearance)KyantOptics.forAutomaticIcons(bundle) else KyantOptics.read(bundle)
@@ -375,12 +396,13 @@ object PrefsHelper {
                 else bundle.getInt(colorKeys[2], SettingsDefaults.integer(colorKeys[2])), darkIcons, clearIcons))
                 .let { com.cosmod.launcherglass.util.CustomIconTone.apply(it, bundle) }
                 .copy(logoOverride = com.cosmod.launcherglass.util.LogoColor.read(bundle))
-            if (newPalette.autoLook >= 0) newBgOpacity = com.cosmod.launcherglass.util.AutoIconStyle.opacity(newPalette.autoLook, newPalette.autoDark)
-            val newBlurVibrancy=if(autoAppearance)100 else if(toneEnabled)bundle.getInt(SettingsProvider.KEY_BLUR_VIBRANCY,0).coerceIn(0,200)else 0
+            if (newPalette.autoLook >= 0) newBgOpacity = AutoIconStyle.opacity(bundle,newPalette.autoLook,newPalette.autoDark)
+            val newBlurVibrancy=if(autoAppearance)AutoIconStyle.backdropVibrancy(bundle) else if(toneEnabled)bundle.getInt(SettingsProvider.KEY_BLUR_VIBRANCY,0).coerceIn(0,200)else 0
             val vibrancyChanged=newBlurVibrancy!=blurVibrancy
-            val newBlurSaturation = if(autoAppearance)100 else if (toneEnabled)
+            val newBlurSaturation = if(autoAppearance)AutoIconStyle.plateSaturation(bundle) else if (toneEnabled)
                 bundle.getInt(SettingsProvider.KEY_BLUR_SATURATION,100).coerceIn(0,200) else 100
-            val newBlurLightening = if(autoAppearance)AutoIconStyle.blurBrightness(bundle) else if (toneEnabled)
+            val newBlurLightening = if(newBlurStyle==SettingsProvider.BLUR_STYLE_CHRISTMAS && autoAppearance)
+                AutoIconStyle.christmasBlurLightening(bundle) else if(autoAppearance)AutoIconStyle.blurBrightness(bundle) else if (toneEnabled)
                 bundle.getInt(SettingsProvider.KEY_BLUR_LIGHTENING,50).coerceIn(0,100) else 50
             val shadowToneChanged = newBlurLightening != blurLightening
             val blurColorsChanged = newBlurSaturation != blurSaturation || newBlurLightening != blurLightening
@@ -395,7 +417,8 @@ object PrefsHelper {
                 LiveBlurEngine.invalidate()
             }
             val folderEnabledChanged=newFolderBlurEnabled!=folderBlurEnabled
-            val materialChanged=finishChanged || backendChanged || newBgOpacity!=bgOpacity || newBlurEnabled!=blurEnabled || newBlurRadius!=blurRadius ||
+            val snowChanged = newIconSnow !== iconSnow
+            val materialChanged=christmasChanged || finishChanged || backendChanged || newBgOpacity!=bgOpacity || newBlurEnabled!=blurEnabled || newBlurRadius!=blurRadius ||
                 newAutoIconBackdrop!=autoIconBackdrop ||
                 newFolderBlurEnabled!=folderBlurEnabled || newFolderIconsBlurEnabled!=folderIconsBlurEnabled || newDrawerBlurEnabled!=drawerBlurEnabled ||
                 newIconStroke != iconStroke || newStrokeOpacity != strokeOpacity ||
@@ -414,6 +437,9 @@ object PrefsHelper {
             enabled = newEnabled
             gpuEffects=newGpuEffects
             glassFinish=newGlassFinish
+            christmas=newChristmas
+            iconSnow=newIconSnow
+            if (snowChanged && newIconSnow == null) WeatherSnow.stop()
             limitClosingBlur=newLimitClosingBlur
             sceneDragBackdrop=developer && bundle.getBoolean(SettingsProvider.KEY_SCENE_DRAG_BACKDROP,false)
             staticAnimationBlur=bundle.getBoolean(SettingsProvider.KEY_STATIC_ANIMATION_BLUR,false)
@@ -486,6 +512,9 @@ object PrefsHelper {
             }
             if (materialChanged || folderChanged || featureChanged || iconLogosChanged) {
                 IconGlassHook.invalidateShaders()
+                IconGlassHook.invalidateActiveIcons()
+            } else if (snowChanged) {
+                IconGlassHook.invalidateFolderPreviews()
                 IconGlassHook.invalidateActiveIcons()
             }
             // Liquid and Frosted use the same native icon sources. Reloading the

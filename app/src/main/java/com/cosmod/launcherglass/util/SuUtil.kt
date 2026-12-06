@@ -2,11 +2,15 @@ package com.cosmod.launcherglass.util
 
 object SuUtil {
 
-    fun execute(command: String): Boolean {
+    fun execute(command: String, timeoutSeconds: Long? = null): Boolean {
         return try {
             val process = Runtime.getRuntime().exec(arrayOf("su", "-c", command))
-            val exitCode = process.waitFor()
-            exitCode == 0
+            if (timeoutSeconds == null) process.waitFor() == 0
+            else if (process.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) process.exitValue() == 0
+            else {
+                process.destroyForcibly()
+                false
+            }
         } catch (_: Exception) {
             false
         }
@@ -27,7 +31,7 @@ object SuUtil {
 
     // Drain stdout/stderr while waiting, cap report size and report failures.
     // A denied/hung su must never leave the share button waiting indefinitely.
-    private fun collect(command:String,seconds:Long=8):String {
+    internal fun collect(command:String,seconds:Long=8):String {
         return try {
             val process=ProcessBuilder("su","-c",command).redirectErrorStream(true).start()
             val output=StringBuffer()

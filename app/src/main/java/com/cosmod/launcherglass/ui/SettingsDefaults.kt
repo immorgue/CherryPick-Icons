@@ -4,15 +4,51 @@ import com.cosmod.launcherglass.util.AutoIconStyle
 import com.cosmod.launcherglass.util.LogoColor
 import com.cosmod.launcherglass.util.CustomIconTone
 import android.content.SharedPreferences
+import com.cosmod.launcherglass.util.IconColorTheme
+import com.cosmod.launcherglass.util.MaterialMode
 import com.cosmod.launcherglass.xposed.KyantOptics
 
 /** Defaults for absent keys only. Existing installations retain their saved values. */
 object SettingsDefaults {
     internal fun inheritedGlassInteger(prefs:SharedPreferences,scope:ScopedSettingsKeys,base:String):Int {
-        if(scope===WidgetSettingsKeys && prefs.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1) {
+        if(scope.usesAutomaticIconDefaults(prefs) && base in kyantOpticsKeys) {
             return KyantOptics.forAutomaticIcons(prefs::getInt,prefs::getBoolean).setting(base)
         }
+        if(scope===FolderSettingsKeys && scope.usesAutomaticIconDefaults(prefs)) {
+            fun auto(key:String)=prefs.getInt(key,AutoIconStyle.defaults.getValue(key)).coerceIn(AutoIconStyle.range(key))
+            return when(base){
+                SettingsProvider.KEY_BLUR_STYLE -> AutoIconStyle.materialMode(auto(AutoIconStyle.MATERIAL),true)
+                    .let {if(it==MaterialMode.COLOR)MaterialMode.FROSTED else it}
+                SettingsProvider.KEY_BLUR_RADIUS -> auto(AutoIconStyle.BLUR_RADIUS)
+                SettingsProvider.KEY_BLUR_LIGHTENING -> auto(AutoIconStyle.BLUR_LIGHTENING)
+                SettingsProvider.KEY_BLUR_SATURATION -> auto(AutoIconStyle.PLATE_SATURATION)
+                SettingsProvider.KEY_BLUR_VIBRANCY -> auto(AutoIconStyle.BACKDROP_VIBRANCY)
+                SettingsProvider.KEY_BG_OPACITY -> auto(AutoIconStyle.OPACITY).takeIf {it>=0} ?: run {
+                    val look=AutoIconStyle.visibleLook(auto(AutoIconStyle.LOOK))
+                    val dark=IconColorTheme.isDark(auto(AutoIconStyle.themeKey(look)),
+                        prefs.getBoolean(SettingsProvider.KEY_NATIVE_ICON_DARK,false))
+                    AutoIconStyle.opacity(look,dark)
+                }
+                else -> prefs.getInt(base,integer(base))
+            }
+        }
         return prefs.getInt(base,integer(base))
+    }
+
+    private fun ScopedSettingsKeys.usesAutomaticIconDefaults(prefs:SharedPreferences)=
+        (this===FolderSettingsKeys || this===WidgetSettingsKeys) &&
+            prefs.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1
+
+    internal fun inheritedGlassBoolean(prefs:SharedPreferences,scope:ScopedSettingsKeys,base:String):Boolean {
+        if(scope===FolderSettingsKeys && scope.usesAutomaticIconDefaults(prefs)){
+            val key=when(base){
+                SettingsProvider.KEY_BLUR_RADIUS_ENABLED -> AutoIconStyle.BLUR
+                SettingsProvider.KEY_BLUR_TONE_ENABLED -> AutoIconStyle.TONE
+                else -> null
+            }
+            if(key!=null)return prefs.getBoolean(key,AutoIconStyle.switches.getValue(key))
+        }
+        return prefs.getBoolean(base,boolean(base))
     }
 
     internal fun seedOwnGlassSettings(prefs: android.content.SharedPreferences) {
@@ -26,7 +62,7 @@ object SettingsDefaults {
             }
             for(base in scope.booleans){
                 val key=scope.key(base)
-                if(!prefs.contains(key))edit().putBoolean(key,prefs.getBoolean(base,boolean(base)))
+                if(!prefs.contains(key))edit().putBoolean(key,inheritedGlassBoolean(prefs,scope,base))
             }
         }
         editor?.apply()
@@ -74,6 +110,7 @@ object SettingsDefaults {
         if (prefs.getInt("defaults_revision", 0) >= 38) {
             initializeColors(prefs)
             initializeTone(prefs)
+            initializeUnifiedIcons(prefs)
             seedOwnGlassSettings(prefs)
             return
         }
@@ -96,7 +133,24 @@ object SettingsDefaults {
         editor.remove("force_themed").putInt("defaults_revision", 38).apply()
         initializeColors(prefs)
         initializeTone(prefs)
+        initializeUnifiedIcons(prefs)
         seedOwnGlassSettings(prefs)
+    }
+
+    private fun initializeUnifiedIcons(prefs:SharedPreferences) {
+        val migrated=UnifiedIconSettings.migrate(prefs.all)
+        val bloom=AutoIconStyle.BLOOM_STRENGTH
+        val hasBloom=prefs.contains(bloom)
+        if(migrated.isEmpty() && hasBloom)return
+        prefs.edit().apply {
+            if(!hasBloom && bloom !in migrated)putInt(bloom,integer(bloom))
+            migrated.forEach { (key,value) ->
+                when(value){
+                    is Boolean -> putBoolean(key,value)
+                    is Int -> putInt(key,value)
+                }
+            }
+        }.apply()
     }
 
     private fun preservePreviousAppearance(prefs: android.content.SharedPreferences, hadSavedValues: Boolean) {
@@ -241,6 +295,7 @@ object SettingsDefaults {
         SettingsProvider.KEY_GLYPH_SHADOW to true,
         SettingsProvider.KEY_GLYPH_BOTTOM_SHADE_ENABLED to true,
         SettingsProvider.KEY_DESIGN_ENABLED to true,
+        AutoIconStyle.DETAILS to false,
         SettingsProvider.KEY_VOLUME_ENABLED to false
     )
     private val integers = mapOf(
@@ -325,5 +380,6 @@ object SettingsDefaults {
     fun boolean(key: String): Boolean = if(ScopedSettingsKeys.isOwnKey(key))false else AutoIconStyle.switches[key] ?:
         booleans[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::boolean) ?: booleans.getValue(key)
     fun integer(key: String): Int = dockDefaults[key] ?: integers[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::integer) ?: integers.getValue(key)
-    fun value(key: String): Any = if(ScopedSettingsKeys.isOwnKey(key))false else booleans[key] ?: dockDefaults[key] ?: integers[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::value) ?: integers.getValue(key)
+    fun value(key: String): Any = if(ScopedSettingsKeys.isOwnKey(key))false else AutoIconStyle.switches[key] ?:
+        booleans[key] ?: dockDefaults[key] ?: integers[key] ?: ScopedSettingsKeys.baseOf(key)?.let(::value) ?: integers.getValue(key)
 }

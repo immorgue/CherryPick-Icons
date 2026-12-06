@@ -521,8 +521,19 @@ object IconGlassHook {
         return null
     }
 
+    private fun christmasIdentity(drawable: Drawable, owner: View?, glyph: Bitmap): Int? {
+        if (PrefsHelper.blurStyle != com.cosmod.launcherglass.util.MaterialMode.CHRISTMAS &&
+            PrefsHelper.iconSnow == null) return null
+        val fromItem = owner?.tag?.let(SpecialIconSupport::appPackage)?.takeIf(String::isNotEmpty)
+        val name = if (folderPreview.get() == true || owner?.javaClass?.name?.endsWith("FolderIcon") == true) {
+            logoPackages[drawable] ?: SpecialIconSupport.packageOf(drawable)
+        } else fromItem ?: logoPackages[drawable] ?: SpecialIconSupport.packageOf(drawable)
+        return name?.hashCode() ?: ChristmasMaterial.glyphKey(glyph)
+    }
+
     private fun render(canvas:Canvas,bounds:Rect,parts:ProcessedIcon,a:Anchor?,wallpaper:Bitmap?,
-        binding:IconMaterialRenderer.Binding?=null,glassMix:Float=1f) {
+        binding:IconMaterialRenderer.Binding?=null,glassMix:Float=1f,
+        christmasIdentity:Int?=null,christmasAnchor:Anchor?=a,christmasWidth:Float?=null) {
         // The native surface can be screen-wide. Reuse the desktop material
         // texture and let the GPU scale it, instead of rebuilding all effects
         // into a 1200px CPU bitmap for every new native drawable.
@@ -535,7 +546,7 @@ object IconGlassHook {
             val save=canvas.save()
             canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
             canvas.scale(bounds.width().toFloat()/width,bounds.height().toFloat()/height)
-            try {render(canvas,Rect(0,0,width,height),parts,a,wallpaper,binding,glassMix)}finally{canvas.restoreToCount(save)}
+            try {render(canvas,Rect(0,0,width,height),parts,a,wallpaper,binding,glassMix,christmasIdentity,christmasAnchor,christmasWidth)}finally{canvas.restoreToCount(save)}
             return
         }
         val compatible=wallpaper?.takeUnless {glassMix<=0f || it.isRecycled}?.let {
@@ -549,11 +560,15 @@ object IconGlassHook {
         val source=compatible?.let {sourceRect(it,a,footprint)}
         val plateColor=if(compatible!=null)PrefsHelper.plateColor(parts.bgColor)else parts.bgColor
         val plateOpacity=if(PrefsHelper.colorOnly)100 else PrefsHelper.bgOpacity
-        val baseStyle=GlassStyle.icons().copy(extendedLens=width!=height)
+        val baseStyle=GlassStyle.icons().copy(extendedLens=width!=height, christmasIdentity=christmasIdentity).let { style ->
+            if (style.christmas == null) style else style.copy(
+                christmasScale = (christmasWidth ?: christmasAnchor?.iconW ?: bounds.width().toFloat()) / bounds.width()
+            )
+        }
         fun drawFlat(){
-            val flatStyle=baseStyle.copy(liquid=false,radius=0,colorOnly=true,kyant=null)
+            val flatStyle=baseStyle.copy(liquid=false,radius=0,colorOnly=true,kyant=null,christmas=null)
             IconMaterialRenderer.drawIcon(canvas,bounds,parts,PrefsHelper.plateColor(parts.bgColor),60,
-                null,null,style=flatStyle)
+                null,null,style=flatStyle,snow=null)
         }
         if(glassMix<=0f){drawFlat();return}
         val blend=glassMix<1f
@@ -570,7 +585,7 @@ object IconGlassHook {
         if(binding==null && compatible!=null && source!=null)
             NativeSurfaceLive.rememberFlightBackdrop(compatible,source,plateMask,baseStyle)
         try {
-            IconMaterialRenderer.drawIcon(canvas,bounds,parts,plateColor,plateOpacity,compatible,source,binding,baseStyle)
+            IconMaterialRenderer.drawIcon(canvas,bounds,parts,plateColor,if(baseStyle.christmas!=null)baseStyle.opacity else plateOpacity,compatible,source,binding,baseStyle)
         }finally {
             if(blend){
                 canvas.restoreToCount(glassLayer)
@@ -593,12 +608,14 @@ object IconGlassHook {
             GlassLogger.i("MaterialEngine","No material layers for animation: ${original.javaClass.name}, raw=${raw(original)?.width}")
             return null
         }
-        val parts=if(backgroundOnly)complete.copy(glyphBitmap=Bitmap.createBitmap(complete.glyphBitmap.width,complete.glyphBitmap.height,Bitmap.Config.ARGB_8888))
-            else IconLogoTransform.apply(complete,logoPlacement(original,explicitHost))
+        val decorated=IconLogoTransform.apply(complete,logoPlacement(original,explicitHost))
+        val parts=if(backgroundOnly)complete.copy(glyphBitmap=Bitmap.createBitmap(complete.glyphBitmap.width,
+            complete.glyphBitmap.height,Bitmap.Config.ARGB_8888),christmasGlyph=decorated.glyphBitmap)else decorated
         val bitmap=raw(original)
         val owner=explicitHost ?: host(original)
         val bounds=Rect(0,0,bitmap?.width ?: 210,bitmap?.height ?: 210)
-        val a=owner?.let {anchor(it,bounds)} ?: bitmap?.let {anchors[it]}
+        val a=owner?.let {viewAnchors[it] ?: anchor(it,bounds)} ?: bitmap?.let {anchors[it]}
+        val iceIdentity=christmasIdentity(original,owner,complete.glyphBitmap)
         // The native renderer may request repeated draws of this material.
         // Keep the shared wallpaper live, not baked into a snapshot.
         return object:Drawable(){
@@ -618,9 +635,9 @@ object IconGlassHook {
                     val saved=if(materialAlpha<255)target.saveLayerAlpha(RectF(materialBounds),materialAlpha)else target.save()
                     val rect=NativeSurfaceLive.sampleBounds(materialBounds)
                     val sample=if(rect!=null && a!=null)a.copy(x=rect.left,y=rect.top,iconW=rect.width(),iconH=rect.height())else a
-                    try {render(target,materialBounds,parts,sample,wallpaper(sample))}finally{target.restoreToCount(saved)}
+                    try {render(target,materialBounds,parts,sample,wallpaper(sample),christmasIdentity=iceIdentity,christmasAnchor=a)}finally{target.restoreToCount(saved)}
                 }
-                try {render(canvas,this.bounds,parts,a,wallpaper(a))}finally{canvas.restoreToCount(layer)}
+                try {render(canvas,this.bounds,parts,a,wallpaper(a),christmasIdentity=iceIdentity)}finally{canvas.restoreToCount(layer)}
             }
             override fun setAlpha(value:Int){paint.alpha=value}
             override fun getAlpha()=paint.alpha
@@ -696,7 +713,10 @@ object IconGlassHook {
                 }
                 val gpuDynamic=PrefsHelper.gpuEffects && SpecialIconSupport.dynamic(sourceIcon) && android.os.Build.VERSION.SDK_INT>=33 && canvas.isHardwareAccelerated && surfaceSource==null
                 val placement=logoPlacement(sourceIcon,owner)
-                val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts)else IconLogoTransform.apply(nativeParts,placement)
+                val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts).let { plate ->
+                    if(PrefsHelper.blurStyle!=com.cosmod.launcherglass.util.MaterialMode.CHRISTMAS)plate
+                    else plate.copy(christmasGlyph=IconLogoTransform.apply(nativeParts,placement).glyphBitmap)
+                }else IconLogoTransform.apply(nativeParts,placement)
                 val bitmap=raw(sourceIcon)
                 val saved=bitmap?.let {anchors[it]}
                 val displayed=owner?.let(::displayedIconBounds)
@@ -713,6 +733,9 @@ object IconGlassHook {
                 if(LiveBlurEngine.isWorkspaceScrolling && scrollDrawLogs++<24)
                     GlassLogger.i("MaterialEngine","Scroll sample: host=${owner?.javaClass?.simpleName}, anchor=$a")
                 val materialBounds=Rect(bounds)
+                val iceIdentity=christmasIdentity(sourceIcon,owner,nativeParts.glyphBitmap)
+                val iceAnchor=if(inTransition)owner?.let {viewAnchors[it]} ?: saved ?: a else a
+                val iceWidth=localRect?.width()?.takeIf {mini && it>0}
                 if(!flatMini && surfaceSource==null && a!=null)
                     NativeSurfaceLive.prewarm(parts.plateMaskBitmap.width,a.screenW,owner?.rootView?.javaClass)
                 val materialAlpha=drawable.alpha
@@ -723,7 +746,8 @@ object IconGlassHook {
                     val sample=if(rect!=null && a!=null)a.copy(x=rect.left,y=rect.top,iconW=rect.width(),iconH=rect.height())else a
                     val image=if(flatMini)null else wallpaper(sample)?.takeUnless {it.isRecycled}
                         ?: retainedWallpaper?.takeUnless {it.isRecycled}
-                    try {render(target,materialBounds,parts,sample,image,glassMix=glassMix)}finally{target.restoreToCount(layer)}
+                    try {render(target,materialBounds,parts,sample,image,glassMix=glassMix,
+                        christmasIdentity=iceIdentity,christmasAnchor=iceAnchor,christmasWidth=iceWidth)}finally{target.restoreToCount(layer)}
                 }){
                     // A cluster scene captures the plate as a live recipe;
                     // its native GPU-only clock/calendar artwork stays in
@@ -743,7 +767,9 @@ object IconGlassHook {
                         foreign=foreign, previewPage=previewPage.get())
                 }else null
                 val layer=if(materialAlpha<255)canvas.saveLayerAlpha(RectF(bounds),materialAlpha)else canvas.save()
-                try {render(canvas,bounds,parts,a,retainedWallpaper,binding,glassMix)}finally{canvas.restoreToCount(layer)}
+                if (PrefsHelper.iconSnow != null && glassMix > 0f && owner != null && !foreign && surfaceSource == null)
+                    WeatherSnow.observe(owner)
+                try {render(canvas,bounds,parts,a,retainedWallpaper,binding,glassMix,iceIdentity,iceAnchor,iceWidth)}finally{canvas.restoreToCount(layer)}
                 if(gpuDynamic) {
                     DynamicIconForeground.draw(sourceIcon,canvas,bounds,nativeParts.bgColor,bitmap ?: return true,
                         reuse=foreign,placement=placement,mask=nativeParts.plateMaskBitmap) {target ->
@@ -766,7 +792,10 @@ object IconGlassHook {
         val nativeParts=cachedLayers(icon) ?: return false
         val gpuDynamic=PrefsHelper.gpuEffects && SpecialIconSupport.dynamic(icon) && android.os.Build.VERSION.SDK_INT>=33 && canvas.isHardwareAccelerated
         val placement=logoPlacement(icon)
-        val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts)else IconLogoTransform.apply(nativeParts,placement)
+        val parts=if(gpuDynamic)DynamicIconForeground.plate(nativeParts).let { plate ->
+            if(PrefsHelper.blurStyle!=com.cosmod.launcherglass.util.MaterialMode.CHRISTMAS)plate
+            else plate.copy(christmasGlyph=IconLogoTransform.apply(nativeParts,placement).glyphBitmap)
+        }else IconLogoTransform.apply(nativeParts,placement)
         val bitmap=raw(icon)
         registerLiveView(owner)
         val a=anchor(owner,if(bitmap!=null)Rect(0,0,bitmap.width,bitmap.height)else bounds)
@@ -781,7 +810,8 @@ object IconGlassHook {
             IconMaterialRenderer.Binding(owner,icon,rect,a.screenW,a.screenH,false,alpha,lift=lift)
         }else null
         val layer=if(alpha<255)canvas.saveLayerAlpha(RectF(bounds),alpha)else canvas.save()
-        try {render(canvas,bounds,parts,a,if(flatMini)null else wallpaper(a),binding,if(flatMini)0f else 1f)}finally{canvas.restoreToCount(layer)}
+        try {render(canvas,bounds,parts,a,if(flatMini)null else wallpaper(a),binding,if(flatMini)0f else 1f,
+            christmasIdentity(icon,DragPreviewMaterial.sourceContext(),nativeParts.glyphBitmap))}finally{canvas.restoreToCount(layer)}
         if(gpuDynamic && bitmap!=null){
             DynamicIconForeground.draw(icon,canvas,bounds,nativeParts.bgColor,bitmap,
                 placement=placement,mask=nativeParts.plateMaskBitmap) {target ->
@@ -1069,7 +1099,8 @@ object IconGlassHook {
             }
         val parts=IconBitmapProcessor.getOrProcess(source) ?: return false
         val a=anchor(view,Rect(0,0,source.width,source.height))
-        render(canvas,bounds,IconLogoTransform.apply(parts,logoPlacement(drawable,view)),a,wallpaper(a))
+        render(canvas,bounds,IconLogoTransform.apply(parts,logoPlacement(drawable,view)),a,wallpaper(a),
+            christmasIdentity=christmasIdentity(drawable,view,parts.glyphBitmap))
         return true
     }
 }

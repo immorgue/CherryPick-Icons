@@ -906,7 +906,8 @@ object WallpaperHelper {
 
             val blurred = try {
 
-                BlurOpacity.blurCpu(input,actualRadius)
+                BlurOpacity.blurCpu(input,actualRadius,
+                    if(PrefsHelper.blurStyle==MaterialMode.CHRISTMAS)PrefsHelper.glassFinish.transparency else 0)
 
             } finally {
 

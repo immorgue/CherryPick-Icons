@@ -37,6 +37,15 @@ open class ScopedSettingsKeys(val prefix:String,val own:String,
 
 object FolderSettingsKeys:ScopedSettingsKeys("folder_","folder_own_settings") {
     const val OWN="folder_own_settings"
+    internal const val TRANSPARENT=0
+    internal const val MATCH_ICONS=1
+    internal const val CUSTOM=2
+
+    internal fun automaticMode(own:Boolean,matchIcons:Boolean):Int = when {
+        own -> CUSTOM
+        matchIcons -> MATCH_ICONS
+        else -> TRANSPARENT
+    }
 }
 
 object DockSettingsKeys:ScopedSettingsKeys("dock_","dock_own_settings") {

@@ -35,8 +35,6 @@ class HookEntry {
             try {LauncherAutoMenu.install(lpparam.classLoader)}
             catch(t:Throwable){GlassLogger.e("AutoMenu","Cannot install edit toolbar entry",t)}
             GlassLogger.i("HookEntry", ">>> Hooking ColorOS Launcher: $packageName <<<")
-            try {DesktopDesignerHook.install(lpparam.classLoader)}
-            catch(t:Throwable){GlassLogger.e("DesktopDesigner","Cannot install desktop editor",t)}
             try {DesktopGeometry.install(lpparam.classLoader)}
             catch(t:Throwable){GlassLogger.e("DesktopGeometry","Cannot install native desktop sizing",t)}
 
@@ -55,6 +53,10 @@ class HookEntry {
                 try {Oxygen16IconSupport.configure(appCtx)}
                 catch(t:Throwable){GlassLogger.e("Compat","Split Flux setup failed; generic icon hooks kept",t)}
                 PrefsHelper.init(appCtx)
+                if (com.cosmod.launcherglass.BuildConfig.STARTUP_DIAGNOSTICS) {
+                    android.util.Log.i(com.cosmod.launcherglass.util.StartupTrace.TAG,
+                        "Launcher hook initialized in $packageName (build ${com.cosmod.launcherglass.BuildConfig.VERSION_NAME})")
+                }
                 runCatching {
                     com.cosmod.launcherglass.util.LauncherIconPreview.listen(appCtx, IconGlassHook::editorPreview)
                 }

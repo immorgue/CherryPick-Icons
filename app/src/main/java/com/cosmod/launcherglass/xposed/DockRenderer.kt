@@ -131,6 +131,7 @@ internal class DockRenderer {
         val style=if(style.kyant!=null && radius>0f)
             style.copy(cornerField=GlassGeometry.contourField(contourMask(w,h,radius,shape,rect)))else style
         val lensStyle=style.withoutEdgeHighlight()
+        val winterSeed = "launcher-dock".hashCode()
         val saved=if(alpha<.999f)canvas.saveLayerAlpha(RectF(rect),(alpha.coerceIn(0f,1f)*255).toInt()) else canvas.save()
         try {
             canvas.clipPath(shape)
@@ -139,7 +140,10 @@ internal class DockRenderer {
             if(wallpaper!=null && source!=null){
                 val image=WallpaperHelper.forCanvas(wallpaper,canvas)
                 val localRect=RectF(0f,0f,w.toFloat(),h.toFloat())
-                val gpu=if(style.kyant!=null && PrefsHelper.gpuEffects && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT>=33){
+                val gpu=if(style.christmas!=null && PrefsHelper.gpuEffects && canvas.isHardwareAccelerated){
+                    ChristmasMaterial.shader(GlassGeometry.wallpaperShader(image),solid,
+                        contourMask(w,h,radius,shape,rect),source,w,h,style,winterSeed)
+                }else if(style.kyant!=null && PrefsHelper.gpuEffects && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT>=33){
                     val l=lens ?: LiquidGlassShader.create().also {lens=it}
                     l?.update(image,solid,source,w,h,style.filter,(radius/minOf(w,h)).coerceIn(0f,.5f),lensStyle)
                 }else if(style.kyant!=null && (!PrefsHelper.gpuEffects || !canvas.isHardwareAccelerated))
@@ -151,26 +155,39 @@ internal class DockRenderer {
                     setLocalMatrix(Matrix().apply {setRectToRect(source,localRect,Matrix.ScaleToFit.FILL)})
                 }
                 if(gpu==null)paint.colorFilter=style.filter
-                if(style.finish.active && canvas.isHardwareAccelerated){
+                val finish=if(gpu!=null && style.kyant!=null)style.finish.afterWallpaperBloom()else style.finish
+                if(finish.active && canvas.isHardwareAccelerated){
                     val node=finishNode ?: RenderNode("CherryPick.dockFinish").also {finishNode=it}
                     node.setPosition(0,0,w,h)
-                    node.setRenderEffect(MaterialFinish.effect(null,w,h,style.finish))
+                    node.setRenderEffect(MaterialFinish.effect(null,w,h,finish))
                     val recording=node.beginRecording(w,h)
                     try {recording.drawRect(localRect,paint)}finally{node.endRecording()}
                     canvas.drawRenderNode(node)
-                }else if(style.finish.active){
+                }else if(finish.active){
                     val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
                     Canvas(bitmap).drawRect(localRect,paint)
-                    val finished=MaterialFinish.applyCpu(bitmap,style.finish)
+                    val finished=MaterialFinish.applyCpu(bitmap,finish)
                     canvas.drawBitmap(finished,0f,0f,null)
                     if(finished!==bitmap)finished.recycle()
                     bitmap.recycle()
                 }else canvas.drawRect(localRect,paint)
                 paint.shader=null;paint.colorFilter=null
             }
-            paint.color=(style.opacity.coerceIn(0,100)*255/100 shl 24) or ((style.plateColor ?: PrefsHelper.plateColor(SurfaceTone.base())) and 0xffffff)
+            if(style.christmas!=null){
+                if(!PrefsHelper.gpuEffects || !canvas.isHardwareAccelerated) {
+                    ChristmasMaterial.drawFallback(canvas,contourMask(w,h,radius,shape,rect),w,h,style,winterSeed)
+                }else if(wallpaper==null || source==null){
+                    paint.shader=ChristmasMaterial.shader(null,solid,contourMask(w,h,radius,shape,rect),null,w,h,style,winterSeed)
+                    if(paint.shader!=null)canvas.drawRect(0f,0f,w.toFloat(),h.toFloat(),paint)
+                    paint.shader=null
+                }
+            }
+            val tint=style.plateColor ?: PrefsHelper.plateColor(SurfaceTone.base())
+            val solid=if(style.christmas==null && (wallpaper==null || source==null))
+                MaterialFinish.liftColor(tint,style.finish.shaderBloom) else tint
+            paint.color=(style.opacity.coerceIn(0,100)*255/100 shl 24) or (solid and 0xffffff)
             canvas.drawRect(0f,0f,w.toFloat(),h.toFloat(),paint)
-            if(!DockSettings.auto && PrefsHelper.gradientOpacity>0){
+            if(style.christmas==null && !DockSettings.auto && PrefsHelper.gradientOpacity>0){
                 paint.color=Color.WHITE;paint.shader=GlassVolume.shader(h.toFloat(),PrefsHelper.gradientOpacity)
                 canvas.drawRect(0f,0f,w.toFloat(),h.toFloat(),paint);paint.shader=null
             }
@@ -182,7 +199,7 @@ internal class DockRenderer {
             }
         } finally {canvas.restoreToCount(saved)}
         // Draw a directional antialiased contour directly at device resolution.
-        if(!DockSettings.auto && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0 && alpha>0f){
+        if(style.christmas==null && !DockSettings.auto && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity>0 && alpha>0f){
             val edge=Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                 this.style=Paint.Style.STROKE;strokeWidth=2f
                 val a=(PrefsHelper.strokeOpacity.coerceIn(0,100)*.8f*alpha).toInt().coerceIn(0,255)

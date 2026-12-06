@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -29,7 +30,7 @@ internal class FloatingNavigationPill(
     context:Context, labels:List<String>, icons:List<Int>?, private val useCoui:Boolean,
     backdrop: (() -> View?)?=null, private val labelColor:Int?=null,
     private val trackBackdrop:Boolean=true, compactHeight:Int=44, private val refract:Boolean=true,
-    trackTint:Int?=null, selectionTint:Int?=null,
+    trackTint:Int?=null, selectionTint:Int?=null, labelTypeface:Typeface?=null,
     private val choose:(Int)->Unit
 ):FrameLayout(context) {
     private val compact=icons==null
@@ -100,6 +101,7 @@ internal class FloatingNavigationPill(
             if(icons!=null)button.addView(ImageView(context).apply {setImageResource(icons[index]);importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(24),dp(24)))
             button.addView(TextView(context).apply {
                 text=label
+                if(labelTypeface!=null)typeface=labelTypeface
                 textSize=if(compact)13f else if(useCoui)10f else 11f
                 gravity=android.view.Gravity.CENTER
                 importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO

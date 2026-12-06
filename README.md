@@ -1,6 +1,6 @@
 # CherryPick Icons
 
-**v0.3.273 Beta** · [Релизы / releases](https://github.com/immorgue/CherryPick-Icons/releases) · [Ченжлог / changelog](CHANGELOG.md) · [Совместимость / compatibility](COMPATIBILITY.md)
+**v0.3.3** · [Релизы / releases](https://github.com/immorgue/CherryPick-Icons/releases) · [Ченжлог / changelog](CHANGELOG.md) · [Совместимость / compatibility](COMPATIBILITY.md)
 
 Для этой версии нужен LSPosed с поддержкой libxposed API 102. После обновления перезапустите лаунчер.
 
@@ -19,17 +19,17 @@ This version requires LSPosed with libxposed API 102 support. Restart the launch
 
 ### Возможности
 
-- Автооформление иконок с режимами Default, Dark, Clear и Tinted. Оттенок можно подобрать по обоям или вручную через Customize в режиме редактирования рабочего стола.
-- Liquid Glass на базе Kyant, матовое стекло Frosted и режим «Только цвет». У дока, папок и мультипапок свои настройки.
+- Автооформление иконок с режимами Default, Clear и Tinted. Оттенок можно подобрать по обоям или вручную через Customize в режиме редактирования рабочего стола.
+- Liquid Glass на базе Kyant, Frosted, Christmas и режим «Только цвет». У дока, папок и мультипапок свои настройки. На иконках можно включить анимированный снег.
 - Стекло для совместимых виджетов фото, часов и погоды. Живое и статичное размытие обоев.
-- Интерфейс COUI на русском и английском с предпросмотрами, профилями обоев, импортом и экспортом настроек.
-- Конструктор рабочего стола с предпросмотром сетки, размерами и отступами. Изменение сетки может переставить элементы.
+- Интерфейс COUI на русском и английском с пресетами оформления, превью рабочего стола, импортом и экспортом.
+- Настройки разметки рабочего стола, включая положение элементов, размеры и отступы.
 - Редактор логотипов отдельных приложений с поиском, предпросмотром, настройкой размера и смещения.
 - Опциональные анимации приложений в стиле iOS и экспериментальный музыкальный островок.
 
 ### Совместимость и установка
 
-На устройстве с лаунчером 17.5.4 проверены основные сценарии. Для доступных APK лаунчеров 16.x и 17.x отдельно сверены DEX-контракты. Анимации приложений выключены по умолчанию и пока не тестировались на ColorOS 16.
+На устройстве с лаунчером 17.5.4 проверены основные сценарии. Для доступных APK лаунчеров 16.x и 17.x отдельно сверены DEX-контракты. Анимации приложений выключены по умолчанию. Поддержка завершена, доработки принимаются через pull request.
 
 1. Установите APK, выдайте рут и включите CherryPick Icons в LSPosed.
 2. В области действия выберите установленный системный лаунчер и CherryPick Icons.
@@ -95,17 +95,17 @@ and creating the interface.
 
 ### Features
 
-- Auto icon styling with Default, Dark, Clear, and Tinted. The Customize menu in home screen edit mode lets you use a wallpaper-based tint or pick one manually.
-- Kyant-based Liquid Glass, Frosted, and Color Only. The dock, folders, and large folders have their own settings.
+- Auto icon styling with Default, Clear, and Tinted. The Customize menu in home screen edit mode lets you use a wallpaper-based tint or pick one manually.
+- Kyant-based Liquid Glass, Frosted, Christmas, and Color Only. The dock, folders, and multi-folders have their own settings. Icons can show animated snow.
 - Glass for compatible photo, clock, and weather widgets. Live and static wallpaper blur.
-- COUI interface in English and Russian with previews, wallpaper profiles, and settings import and export.
-- Desktop designer with a grid preview, item sizing, and spacing controls. Changing the grid can rearrange items.
+- COUI interface in English and Russian with saved appearance presets, desktop previews, and preset import and export.
+- Desktop layout controls for vertical positions, item sizes, and spacing.
 - Per-app logo editor with search, previews, size, and position controls.
 - Optional iOS-style app animations and an experimental music island.
 
 ### Compatibility and installation
 
-Key flows were tested on a device running launcher 17.5.4. DEX contracts were checked separately across the available 16.x and 17.x launcher APKs. App animations are off by default and haven’t been tested on ColorOS 16 yet.
+Key flows were tested on a device running launcher 17.5.4. DEX contracts were checked separately across the available 16.x and 17.x launcher APKs. App animations are off by default. Support for app animations has ended, and community fixes are welcome through pull requests.
 
 1. Install the APK, grant root access and enable CherryPick Icons in LSPosed.
 2. Select the installed system launcher and CherryPick Icons in the module scope.

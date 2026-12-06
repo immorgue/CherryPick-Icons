@@ -24,11 +24,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
-import androidx.transition.AutoTransition
 import androidx.transition.TransitionManager
 import com.cosmod.launcherglass.BuildConfig
 import com.cosmod.launcherglass.R
@@ -69,15 +69,34 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private lateinit var page: FrameLayout
     private val executor = Executors.newSingleThreadExecutor()
+    private val appearancePresets by lazy { AppearancePresets(java.io.File(filesDir,"appearance-presets")) }
+    private var appearanceList:LinearLayout?=null
+    private var savingAppearance=false
+    private var pendingPresetExport:String?=null
     private val importSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) result.data?.data?.let(::importPreset)
+    }
+    private val exportSettings=registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val id=pendingPresetExport
+        pendingPresetExport=null
+        if(uri!=null && id!=null)runPresetOperation {
+            requireNotNull(contentResolver.openOutputStream(uri,"wt")).use {appearancePresets.export(id,it)}
+            presetToast(R.string.ui_preset_exported)
+        }
     }
     private data class Gate(val view: View, val allowed: () -> Boolean)
     private val gates = mutableListOf<Gate>()
     private val resets = mutableListOf<Pair<View, List<String>>>()
     private var currentScroll: androidx.core.widget.NestedScrollView? = null
     private var navigation=SettingsNavigation()
-    private lateinit var screenHost:FrameLayout
+    private lateinit var screenHost:ModulePageHost
+    private val sectionCards=mutableMapOf<SettingsScreen,View>()
+    private var modulePageMotion:ModulePageMotion?=null
+    private var tabMotion:ValueAnimator?=null
+    private data class TabRequest(val screen:SettingsScreen,val preview:Boolean)
+    private var queuedTab:TabRequest?=null
+    private val rootTabs=listOf(SettingsScreen.HOME,SettingsScreen.MODULE,SettingsScreen.APP)
+    private var settingsBody:LinearLayout?=null
     private var activeShell:View?=null
     private var visibleScreen=SettingsScreen.HOME
     private val scrollOffsets=mutableMapOf<SettingsScreen,Int>()
@@ -85,9 +104,8 @@ class MainActivity : AppCompatActivity() {
     private var moduleRestart:View?=null
     private var folderExpanded=true
     private var dockExpanded=false
+    private val expandedSettingsSections=mutableSetOf<Int>()
     private var appearancePreview:ModuleAppearancePreview?=null
-    private var iconPanel=0
-    private var colorExpanded=true
     private var previewWallpaper:android.graphics.Bitmap?=null
     private var previewWallpaperLoaded=false
     private var previewWallpaperLoading=false
@@ -106,13 +124,13 @@ class MainActivity : AppCompatActivity() {
     private val wallpaperColorsListener = android.app.WallpaperManager.OnColorsChangedListener { _, which ->
         if (which and android.app.WallpaperManager.FLAG_SYSTEM != 0) reloadPreviewWallpaper()
     }
-    private var blurExpanded = true
-    private var designExpanded = false
     private var statusText: TextView? = null
     private var statusDot: View? = null
     private var lsposedText:TextView?=null
     private var statusHint:TextView?=null
-    private var fluxWarning:View?=null
+    private var fluxWarning:MaterialCardView?=null
+    private var fluxPulse:ValueAnimator?=null
+    private val fluxWarningRed = Color.rgb(204, 20, 35)
     private val systemColorObserver = object : android.database.ContentObserver(
         android.os.Handler(android.os.Looper.getMainLooper())
     ) {
@@ -156,7 +174,8 @@ class MainActivity : AppCompatActivity() {
     private fun color(attr: Int) = MaterialColors.getColor(this, attr, Color.GRAY)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
     // A scoped (folder/dock) key that was never saved inherits the current icon value.
-    private fun bool(key:String):Boolean = ScopedSettingsKeys.baseOf(key)?.let {base -> prefs.getBoolean(key,prefs.getBoolean(base,SettingsDefaults.boolean(base)))}
+    private fun bool(key:String):Boolean = ScopedSettingsKeys.scopeOf(key)?.let {scope ->
+        prefs.getBoolean(key,SettingsDefaults.inheritedGlassBoolean(prefs,scope,requireNotNull(scope.base(key))))}
         ?: prefs.getBoolean(key,SettingsDefaults.boolean(key))
     private fun number(key:String):Int {
         val scope=ScopedSettingsKeys.scopeOf(key)
@@ -165,29 +184,33 @@ class MainActivity : AppCompatActivity() {
             else prefs.getInt(key,SettingsDefaults.integer(key))
         return if((base ?: key)==SettingsProvider.KEY_BLUR_STYLE)com.cosmod.launcherglass.util.MaterialMode.normalize(value)else value
     }
-    private fun darkIcons() = com.cosmod.launcherglass.util.IconColorTheme.isDark(number(SettingsProvider.KEY_ICON_COLOR_THEME),
-        prefs.getBoolean(SettingsProvider.KEY_NATIVE_ICON_DARK, com.cosmod.launcherglass.util.IconPalette.isSystemDark(this)))
     private fun master() = bool(SettingsProvider.KEY_ENABLED)
     private fun colorOnly() = number(SettingsProvider.KEY_BLUR_STYLE)==SettingsProvider.BLUR_STYLE_COLOR
     private fun blur() = master() && bool(SettingsProvider.KEY_BLUR_ENABLED)
-    private fun folderOwn()=blur() && bool(SettingsProvider.KEY_FOLDER_BLUR_ENABLED) && bool(FolderSettingsKeys.OWN)
     private fun dockOwn()=master() && bool(SettingsProvider.KEY_DOCK_ENABLED) && bool(DockSettingsKeys.OWN) &&
         !bool(SettingsProvider.KEY_DOCK_AUTO_APPEARANCE)
-    private fun design() = master() && bool(SettingsProvider.KEY_DESIGN_ENABLED)
 
-    override fun attachBaseContext(newBase: Context) { super.attachBaseContext(UiLanguage.wrap(newBase)) }
+    override fun attachBaseContext(newBase: Context) {
+        com.cosmod.launcherglass.util.StartupTrace.mark(newBase, "MainActivity attaching")
+        super.attachBaseContext(UiLanguage.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.cosmod.launcherglass.util.StartupTrace.mark(this, "MainActivity creating")
         prefs = getSharedPreferences(SettingsProvider.PREFS_NAME, MODE_PRIVATE)
         useCoui = !bool(SettingsProvider.KEY_LEGACY_INTERFACE)
         if (useCoui) setTheme(R.style.Theme_LauncherGlass_Coui)
         super.onCreate(savedInstanceState)
+        com.cosmod.launcherglass.util.StartupTrace.mark(this, "Activity theme and superclass ready")
+        pendingPresetExport=savedInstanceState?.getString("pendingPresetExport")
+        savedInstanceState?.getIntArray("expandedSettingsSections")?.let { expandedSettingsSections.addAll(it.toList()) }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (useCoui) {
             window.navigationBarColor = Color.TRANSPARENT
             window.isNavigationBarContrastEnforced = false
         }
         SettingsDefaults.initialize(this, prefs)
+        com.cosmod.launcherglass.util.StartupTrace.mark(this, "Activity preferences ready")
         com.cosmod.launcherglass.util.GlassLogger.enabled=bool(SettingsProvider.KEY_MODULE_LOGGING)
         prefs.registerOnSharedPreferenceChangeListener(supportListener)
         registerReceiver(wallpaperReceiver, IntentFilter(Intent.ACTION_WALLPAPER_CHANGED), Context.RECEIVER_EXPORTED)
@@ -209,9 +232,6 @@ class MainActivity : AppCompatActivity() {
                 it.getInt("appIconFirstVisible"), it.getInt("appIconFirstVisibleOffset"))
         }
         savedInstanceState?.let { scrollOffsets[navigation.current] = it.getInt("scrollOffset") }
-        iconPanel=savedInstanceState?.getInt("iconPanel") ?: 0
-        blurExpanded = savedInstanceState?.getBoolean("blurExpanded") ?: true
-        designExpanded = savedInstanceState?.getBoolean("designExpanded") ?: false
         root = column().apply { setBackgroundColor(color(M.attr.colorSurface)) }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -219,11 +239,16 @@ class MainActivity : AppCompatActivity() {
             updateScreenInsets()
             insets
         }
-        page = FrameLayout(this)
+        page = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         root.addView(page, LinearLayout.LayoutParams(-1, -1))
-        screenHost=FrameLayout(this)
+        screenHost=ModulePageHost(this)
         page.addView(screenHost,FrameLayout.LayoutParams(-1,-1))
+        com.cosmod.launcherglass.util.StartupTrace.mark(this, "Building initial page")
         showPage(false)
+        com.cosmod.launcherglass.util.StartupTrace.mark(this, "Initial page ready")
         if(savedInstanceState==null && (intent?.action==Intent.ACTION_SEND || intent?.action==Intent.ACTION_VIEW)){
             @Suppress("DEPRECATION")
             val incoming=if(intent.action==Intent.ACTION_SEND)intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)else intent.data
@@ -243,6 +268,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.cosmod.launcherglass.util.StartupTrace.mark(this, "MainActivity resumed")
         overviewResumed=true
         creditsTicker?.setRunning(true)
         if(::prefs.isInitialized) {
@@ -257,11 +283,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("iconPanel",iconPanel)
+        outState.putString("pendingPresetExport",pendingPresetExport)
+        outState.putIntArray("expandedSettingsSections",expandedSettingsSections.toIntArray())
         outState.putIntArray("navigation",navigation.save())
-        outState.putInt("scrollOffset", currentScroll?.scrollY ?: 0)
-        outState.putBoolean("blurExpanded", blurExpanded)
-        outState.putBoolean("designExpanded", designExpanded)
+        outState.putInt("scrollOffset", if(navigation.previewing)scrollOffsets[navigation.committed] ?: 0 else currentScroll?.scrollY ?: 0)
         editedApp?.let { (name,label) ->
             outState.putString("editedAppPackage",name)
             outState.putString("editedAppLabel",label)
@@ -276,10 +301,13 @@ class MainActivity : AppCompatActivity() {
     }
     override fun onPause() {
         activePopup?.dismissImmediately();activePopup=null
-        overviewResumed=false;stopModuleBlink();creditsTicker?.setRunning(false)
+        overviewResumed=false;stopModuleBlink();stopFluxPulse();creditsTicker?.setRunning(false)
         cancelHolds.toList().forEach { it() };super.onPause()
     }
     override fun onDestroy() {
+        queuedTab=null
+        tabMotion?.end()
+        modulePageMotion?.finish()
         appIconBackOwner.navigationEventDispatcher.dispose()
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(supportListener)
         contentResolver.unregisterContentObserver(systemColorObserver)
@@ -302,16 +330,26 @@ class MainActivity : AppCompatActivity() {
         updateGates()
     }
     private val reveals=java.util.WeakHashMap<View,ValueAnimator>()
+    private val disclosureTiming=android.view.animation.PathInterpolator(.38f,0f,.24f,1f)
     private fun reveal(view:View,open:Boolean) {
-        reveals.remove(view)?.cancel()
-        val from=if(view.visibility==View.GONE)0 else view.height
-        val width=(view.parent as View).width.coerceAtLeast(1)
-        view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.AT_MOST),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
-        val to=if(open)view.measuredHeight else 0
+        val previous=reveals.remove(view)
+        val from=(previous?.animatedValue as? Int) ?: if(view.visibility==View.GONE)0 else view.height
+        previous?.cancel()
+        val parent=view.parent as View
+        val width=(parent.width-parent.paddingLeft-parent.paddingRight).coerceAtLeast(1)
+        val to=if(open){
+            view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+            view.measuredHeight
+        }else 0
+        if(!ValueAnimator.areAnimatorsEnabled() || from==to){
+            view.visibility=if(open)View.VISIBLE else View.GONE
+            view.layoutParams=view.layoutParams.apply {height=ViewGroup.LayoutParams.WRAP_CONTENT}
+            return
+        }
         view.visibility=View.VISIBLE
         view.layoutParams=view.layoutParams.apply { height=from }
         val animator=ValueAnimator.ofInt(from,to).apply {
-            duration=260;interpolator=android.view.animation.PathInterpolator(.2f, 0f, 0f, 1f)
+            duration=340;interpolator=disclosureTiming
             addUpdateListener { view.layoutParams=view.layoutParams.apply { height=(it.animatedValue as Int).coerceAtLeast(0) } }
             addListener(object:android.animation.AnimatorListenerAdapter(){
                 private var canceled=false
@@ -322,20 +360,24 @@ class MainActivity : AppCompatActivity() {
         reveals[view]=animator;animator.start()
     }
     private fun layoutTransition(parent: ViewGroup, durationMs:Long=264) {
-        TransitionManager.beginDelayedTransition(parent,AutoTransition().apply {
-            duration=durationMs;interpolator=CherryMotion
+        if(!parent.isLaidOut || !ValueAnimator.areAnimatorsEnabled())return
+        val change=androidx.transition.TransitionSet().apply {
+            addTransition(androidx.transition.ChangeBounds())
+            addTransition(androidx.transition.Fade())
+            duration=durationMs;interpolator=disclosureTiming
             // The action strip owns its widths and glyphs. ChangeBounds must
             // never capture and animate the same cells a second time.
             excludeTarget(ConnectedActions::class.java,true)
             excludeChildren(ConnectedActions::class.java,true)
-        })
+        }
+        TransitionManager.beginDelayedTransition(parent,change)
     }
     private fun pulse(view:View,time:Long=1000) { (view.parent as? ConnectedActions)?.pulse(view,time) }
 
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = (if (useCoui) CouiPressRow(this) else LinearLayout(this)).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    private fun text(value: String, size: Float = 16f, muted: Boolean = false, bold: Boolean = false) = TextView(this).apply {
+    private fun text(value: CharSequence, size: Float = 16f, muted: Boolean = false, bold: Boolean = false) = TextView(this).apply {
         text = value; textSize = size
         setTextColor(if (muted) secondaryText else onSurface)
         if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -420,24 +462,39 @@ class MainActivity : AppCompatActivity() {
             recreate()
             return
         }
+        val changesLayout=ScopedSettingsKeys.isOwnKey(key) ||
+            key==SettingsProvider.KEY_DOCK_AUTO_APPEARANCE || key==SettingsProvider.KEY_CUSTOM_FOLDER_TRANSPARENT ||
+            key==SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY || key==SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE ||
+            key==CustomIconTone.ENABLED || key==AutoIconStyle.LOGO_COLOR
+        if(navigation.current.tab==1 && changesLayout){
+            settingsBody?.let {layoutTransition(it)}
+        }
+        if(changesLayout || key==AutoIconStyle.THEME || key==AutoIconStyle.DEFAULT_THEME ||
+            key==SettingsProvider.KEY_AUTO_FOLDER_TINT || key==SettingsProvider.KEY_DOCK_ENABLED ||
+            ScopedSettingsKeys.baseOf(key)==SettingsProvider.KEY_BLUR_STYLE){
+            visiblePreviews.forEach(ModuleAppearancePreview::animateMaterialChange)
+        }
         prefs.edit().apply {
             // Own settings start as a copy of the icon values instead of jumping to defaults.
             ScopedSettingsKeys.all.firstOrNull {it.own==key}?.takeIf {value==true}?.let {scope ->
                 scope.integers.forEach {base ->
                     val own=scope.key(base)
                     if(!prefs.contains(own))putInt(own,when {
-                        scope===WidgetSettingsKeys -> SettingsDefaults.inheritedGlassInteger(prefs,scope,base)
-                        base==SettingsProvider.KEY_BLUR_STYLE && colorOnly() -> SettingsProvider.BLUR_STYLE_FROSTED
-                        else -> number(base)
+                        scope!==FolderSettingsKeys && base==SettingsProvider.KEY_BLUR_STYLE && colorOnly() -> SettingsProvider.BLUR_STYLE_FROSTED
+                        else -> SettingsDefaults.inheritedGlassInteger(prefs,scope,base)
                     })
                 }
-                scope.booleans.forEach {base -> val own=scope.key(base);if(!prefs.contains(own))putBoolean(own,bool(base))}
+                scope.booleans.forEach {base ->
+                    val own=scope.key(base)
+                    if(!prefs.contains(own))putBoolean(own,SettingsDefaults.inheritedGlassBoolean(prefs,scope,base))
+                }
             }
             related()
             when(value) { is Boolean -> putBoolean(key, value); is Int -> putInt(key, value) } }.apply()
         contentResolver.notifyChange(SettingsProvider.CONTENT_URI, null)
         if(prefs.getBoolean(WallpaperProfiles.ENABLED,true))WallpaperProfiles.saveCurrent(this,prefs)
         appearancePreview?.refresh()
+        if(key==AutoIconStyle.DETAILS){showPage(modeChange=true);return}
         if (navigation.current == SettingsScreen.WIDGETS && (key in widgetPreviewSwitches ||
                 key == SettingsProvider.KEY_PHOTO_WIDGET_TINT || key == SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE ||
                 key == SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY || key == WidgetSettingsKeys.own || WidgetSettingsKeys.base(key)!=null)) {
@@ -448,7 +505,7 @@ class MainActivity : AppCompatActivity() {
             key==WallpaperProfiles.ENABLED || key==SettingsProvider.KEY_BLUR_STYLE ||
             key==AutoIconStyle.MATERIAL || key==com.cosmod.launcherglass.util.LogoColor.ENABLED ||
             key==SettingsProvider.KEY_PHOTO_WIDGET_WHITE_OPAQUE || key==SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY ||
-            key==CustomIconTone.ENABLED)refreshControls()
+            key==CustomIconTone.ENABLED || key==AutoIconStyle.LOGO_COLOR)refreshControls()
     }
     private fun resetToDefaults(keys: List<String>) {
         val editor=prefs.edit()
@@ -517,12 +574,12 @@ class MainActivity : AppCompatActivity() {
         val value = android.util.TypedValue()
         if (theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)) view.setBackgroundResource(value.resourceId)
     }
-    private fun screenTitle()=when(navigation.current) {
+    private fun screenTitle(screen:SettingsScreen=navigation.current)=when(screen) {
         SettingsScreen.HOME -> "CherryPick Icons"
         SettingsScreen.MODULE -> getString(R.string.ui_nav_module)
         SettingsScreen.APP -> getString(R.string.ui_settings)
         SettingsScreen.COLORS -> getString(R.string.ui_nav_colors)
-        SettingsScreen.BLUR -> getString(R.string.ui_material_mode)
+        SettingsScreen.BLUR -> getString(R.string.ui_background_blur)
         SettingsScreen.ICONS -> getString(R.string.ui_icon_design)
         SettingsScreen.FOLDERS -> getString(R.string.ui_nav_folders)
         SettingsScreen.DOCK -> getString(R.string.ui_nav_dock)
@@ -531,7 +588,7 @@ class MainActivity : AppCompatActivity() {
         SettingsScreen.APP_ICONS -> getString(R.string.ui_desktop_app_icons)
         SettingsScreen.APP_ICON_EDITOR -> editedApp?.second ?: getString(R.string.ui_desktop_app_icons)
         SettingsScreen.POSITIONS -> getString(R.string.ui_desktop_title)
-        SettingsScreen.WALLPAPERS -> getString(R.string.ui_nav_wallpapers)
+        SettingsScreen.WALLPAPERS -> getString(R.string.ui_group_personalization)
         SettingsScreen.BEHAVIOR -> getString(R.string.ui_nav_behavior)
         SettingsScreen.DEVELOPER -> getString(R.string.ui_developer_mode)
         SettingsScreen.COUI_GALLERY -> getString(R.string.ui_coui_gallery)
@@ -540,17 +597,24 @@ class MainActivity : AppCompatActivity() {
         SettingsScreen.WORKSPACE -> getString(R.string.ui_group_workspace)
         SettingsScreen.PERSONALIZATION -> getString(R.string.ui_group_personalization)
     }
-    private fun navigate(screen:SettingsScreen){
-        if(!navigation.open(screen))return
+    private fun navigate(screen:SettingsScreen,preview:Boolean=false){
+        if(tabMotion!=null && rootTab(screen)){
+            if(screen!=navigation.current)queuedTab=TabRequest(screen,preview)
+            else {
+                queuedTab=null
+                if(!preview)navigation.open(screen)
+            }
+            return
+        }
+        val changed=if(preview)navigation.previewTab(screen)else navigation.open(screen)
+        if(!changed)return
         if (screen == SettingsScreen.APP_ICONS) {
             appIconList.setEdit(false)
             appIconList.setSearch(false)
             appIconList.scroll = androidx.compose.foundation.lazy.LazyListState()
+            appIconList.editorSource=null
         }
         when(screen){
-            SettingsScreen.ICON_STUDIO -> iconPanel=0
-            SettingsScreen.BLUR -> blurExpanded=false
-            SettingsScreen.ICONS -> designExpanded=true
             SettingsScreen.FOLDERS -> folderExpanded=true
             SettingsScreen.DOCK -> dockExpanded=true
             else -> Unit
@@ -589,16 +653,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun rootTab() = navigation.current in setOf(SettingsScreen.HOME, SettingsScreen.MODULE, SettingsScreen.APP)
+    private fun rootTab(screen:SettingsScreen=navigation.current) = screen in rootTabs
     private fun couiIconStudio() = useCoui && navigation.current == SettingsScreen.ICON_STUDIO
-    private fun couiModule() = useCoui && navigation.current == SettingsScreen.MODULE
 
     private fun updateScreenInsets() {
         val bars = systemInsets
         root.setPadding(bars.left, if (useCoui) 0 else bars.top, bars.right, if (useCoui) 0 else bars.bottom)
         glassHeaderInset?.invoke(bars.top)
         bottomPill?.let { it.layoutParams = (it.layoutParams as FrameLayout.LayoutParams).apply {
-            bottomMargin = dp(12) + bottomInset()
+            bottomMargin = navigationPillBottomMargin()
         } }
         moduleRestart?.let { it.layoutParams = (it.layoutParams as FrameLayout.LayoutParams).apply {
             bottomMargin = dp(92) + bottomInset()
@@ -606,6 +669,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bottomInset() = if (useCoui) systemInsets.bottom else 0
+    private fun navigationPillBottomMargin() = bottomInset() +
+        dp(12 - if (useCoui) CouiFloatingNavigationBar.DRAG_BOTTOM_DP else 0)
 
     private fun couiChromeButton(icon: Int, label: Int, primaryAction: Boolean = false,
         action: (View) -> Unit): View = CouiIconButton(this, if (primaryAction) Color.WHITE else onSurface,
@@ -619,10 +684,11 @@ class MainActivity : AppCompatActivity() {
     private fun chromeGlassTint(): Int =
         (color(M.attr.colorSurfaceContainerHigh) and 0xffffff) or 0x96000000.toInt()
 
-    private fun couiSwitchRow(label: String, key: String, subtitle: String?, expanded: Boolean,
+    private fun couiSwitchRow(label: String, key: String, subtitle: CharSequence?, expanded: Boolean,
         onExpand: ((Boolean) -> Unit)?): LinearLayout {
         val line = row().apply {
-            setPaddingRelative(dp(16), dp(4), dp(12), dp(4))
+            val vertical=dp(if(subtitle==null)4 else 16)
+            setPaddingRelative(dp(16),vertical,dp(16),vertical)
             minimumHeight = dp(if (subtitle != null) 64 else 52)
         }
         val labels = column()
@@ -647,26 +713,122 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { haptic(it); action(it) }
         }
 
-    private fun showPage(animate:Boolean=true,backwards:Boolean=false) {
-        currentScroll?.let {scrollOffsets[visibleScreen]=it.scrollY}
+    private fun showPage(animate:Boolean=true,backwards:Boolean=false,modeChange:Boolean=false) {
+        queuedTab=null
+        tabMotion?.end()
+        modulePageMotion?.finish()
+        screenHost.sliding=false
+        val screen=navigation.current
+        val previousScreen=visibleScreen
+        val tile=if(!backwards && previousScreen!=screen)sectionCards[screen]else null
+        val editorNavigation=if(backwards)screen==SettingsScreen.APP_ICONS && previousScreen==SettingsScreen.APP_ICON_EDITOR
+            else screen==SettingsScreen.APP_ICON_EDITOR && previousScreen==SettingsScreen.APP_ICONS
+        val editorBounds=if(editorNavigation)appIconEditorBounds()else null
+        val cardBounds=if(backwards)null else tile?.let {ModulePageMotion.cardBounds(screenHost,it)} ?: editorBounds
+        val cardRadius=(tile as? MaterialCardView)?.radius ?: dp(22).toFloat()
+        currentScroll?.let {scrollOffsets[previousScreen]=it.scrollY}
+        val old=activeShell
+        old?.animate()?.cancel()
+        old?.alpha=1f
+        old?.translationX=0f
+        for(i in screenHost.childCount-1 downTo 0){val child=screenHost.getChildAt(i);if(child!==old)screenHost.removeView(child)}
+        val animated=animate && old!=null && ValueAnimator.areAnimatorsEnabled()
+        val slideBetweenTabs=animated && !modeChange && screenHost.width>0 && previousScreen!=screen && rootTab(previousScreen) && rootTab(screen)
+        // Home and Settings sit two pages apart. Include the real Module page between them.
+        val middle=if(slideBetweenTabs && kotlin.math.abs(screen.tab-previousScreen.tab)==2)buildPage(SettingsScreen.MODULE)else null
+        val shell=buildPage(screen)
+        activeShell=shell
+        visibleScreen=screen
+        val scroll=currentScroll
+        val y=scrollOffsets[screen] ?: 0
+        updateGates();updateStatus();updateNavigationPill()
+        if(slideBetweenTabs){
+            slideTabs(previousScreen,screen,old,middle,shell)
+            return
+        }
+        if(animated){
+            val closingTile=if(backwards)sectionCards[previousScreen]else null
+            val closingBounds=editorBounds.takeIf {backwards}
+            if(cardBounds!=null || closingTile!=null || closingBounds!=null){
+                val navigationBar=bottomPill?.takeIf {useCoui && (rootTab(previousScreen) || rootTab(screen))}
+                navigationBar?.visibility=View.VISIBLE
+                navigationBar?.isEnabled=false
+                navigationBar?.alpha=if(cardBounds!=null)1f else 0f
+                old.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                if(cardBounds!=null)shell.alpha=0f
+                else old.bringToFront()
+                shell.doOnPreDraw {
+                    if(activeShell!==shell)return@doOnPreDraw
+                    if(closingTile!=null)scroll?.scrollTo(0,y)
+                    val bounds=cardBounds ?: closingBounds ?: closingTile?.let {ModulePageMotion.cardBounds(screenHost,it)}
+                    if(bounds==null){
+                        shell.alpha=1f
+                        screenHost.removeView(old)
+                        resetModuleNavigation()
+                    }else {
+                        val opening=cardBounds!=null
+                        val radius=(closingTile as? MaterialCardView)?.radius ?: cardRadius
+                        modulePageMotion=ModulePageMotion(screenHost,
+                            if(opening)shell else old,bounds,radius,
+                            opening,color(M.attr.colorSurface),color(M.attr.colorSurfaceContainerLow),
+                            updateNavigation={progress -> navigationBar?.alpha=progress}) {
+                            modulePageMotion=null
+                            screenHost.removeView(old)
+                            resetModuleNavigation()
+                        }.also {it.start()}
+                    }
+                }
+                return
+            }
+            if(modeChange){
+                shell.setBackgroundColor(color(M.attr.colorSurface))
+                shell.alpha=0f
+                old.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                shell.doOnPreDraw {
+                    if(activeShell!==shell)return@doOnPreDraw
+                    scroll?.scrollTo(0,y)
+                    shell.animate().alpha(1f).setDuration(240).setInterpolator(CherryEffects)
+                        .withEndAction {screenHost.removeView(old)}.start()
+                }
+                return
+            }
+            val distance=dp(24).toFloat()*if(backwards)-1 else 1
+            shell.alpha=0f;shell.translationX=distance
+            old.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            old.animate().alpha(0f).translationX(-distance*.5f).setDuration(180).withEndAction {screenHost.removeView(old)}.start()
+            shell.animate().alpha(1f).translationX(0f).setDuration(280).setInterpolator(CherryMotion).start()
+        }else if(old!=null)screenHost.removeView(old)
+    }
+
+    private fun appIconEditorBounds():android.graphics.Rect? {
+        val source=appIconList.editorSource ?: return null
+        val origin=IntArray(2)
+        screenHost.getLocationInWindow(origin)
+        val bounds=android.graphics.Rect(source.left.roundToInt()-origin[0],source.top.roundToInt()-origin[1],
+            source.right.roundToInt()-origin[0],source.bottom.roundToInt()-origin[1])
+        return bounds.takeIf {it.intersect(0,0,screenHost.width,screenHost.height)}
+    }
+
+    private fun buildPage(screen:SettingsScreen):LinearLayout {
+        sectionCards.clear()
+        appearanceList=null
         cancelHolds.toList().forEach {it()};cancelHolds.clear()
         gates.clear();resets.clear();refreshers.clear();toggleViews.clear();switches.clear()
         stopModuleBlink();moduleToggle=null;creditsTicker?.setRunning(false);creditsTicker=null
+        stopFluxPulse()
         statusText=null;statusDot=null;lsposedText=null;statusHint=null;fluxWarning=null
-        val old=activeShell
-        old?.animate()?.cancel()
-        for(i in screenHost.childCount-1 downTo 0){val child=screenHost.getChildAt(i);if(child!==old)screenHost.removeView(child)}
         val shell=column()
-        val appIconList=navigation.current==SettingsScreen.APP_ICONS
+        val appIconList=screen==SettingsScreen.APP_ICONS
         val glassHeader = useCoui
-        val largeTitle = useCoui && rootTab()
+        val largeTitle = useCoui && rootTab(screen)
         glassHeaderInset = null
         headerGlass = null
         if (!largeTitle && !glassHeader && !appIconList) add(shell, pageHeader())
         appearancePreview=null
         visiblePreviews.clear()
-        val appEditor=navigation.current==SettingsScreen.APP_ICON_EDITOR
-        val previewScope=when(navigation.current){
+        val appEditor=screen==SettingsScreen.APP_ICON_EDITOR
+        val iconStudio=useCoui && screen==SettingsScreen.ICON_STUDIO
+        val previewScope=when(screen){
             SettingsScreen.ICON_STUDIO -> "icons"
             SettingsScreen.COLORS, SettingsScreen.BLUR, SettingsScreen.ICONS -> if (useCoui) "icons" else null
             SettingsScreen.FOLDERS -> "folders"
@@ -674,20 +836,28 @@ class MainActivity : AppCompatActivity() {
             SettingsScreen.APP_ICON_EDITOR -> "app_icon"
             else -> null
         }
-        if(previewScope!=null && !couiIconStudio() && !useCoui && !appEditor)addAppearancePreview(shell,previewScope)
-        if(navigation.current==SettingsScreen.ICON_STUDIO && !useCoui)addIconConfigurator(shell)
-        val scroll=androidx.core.widget.NestedScrollView(this).apply {isFillViewport=true;clipToPadding=false}
+        if(previewScope!=null && !iconStudio && !useCoui && !appEditor)addAppearancePreview(shell,previewScope)
+        val scroll = (if (useCoui && rootTab(screen)) {
+            CouiNavigationScroll(this) {
+                bottomPill?.invalidateBackdrop()
+                headerGlass?.invalidate()
+            }
+        } else androidx.core.widget.NestedScrollView(this)).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
         currentScroll=scroll
         val inset = dp(if (useCoui) CouiGeometry.PAGE_INSET_DP else 20)
         val bottom = when {
-            couiIconStudio() -> 24
-            useCoui && !rootTab() -> 24
-            navigation.current.tab == 1 -> if (glassHeader) 92 else 184
+            iconStudio -> 24
+            useCoui && !rootTab(screen) -> 24
+            screen.tab == 1 -> if (glassHeader) 92 else 184
             else -> 112
         }
         val body = column().apply {
             setPadding(inset, dp(if (largeTitle) 30 else 8), inset, dp(bottom) + bottomInset())
         }
+        settingsBody=body
         scroll.addView(body,ViewGroup.LayoutParams(-1,-2))
         if (appIconList) {
             currentScroll = null
@@ -701,7 +871,7 @@ class MainActivity : AppCompatActivity() {
             // Keep the fading backdrop independent of the interactive header's clip.
             // Extending a child outside chrome also let the large title escape its viewport.
             viewport.addView(backdrop, FrameLayout.LayoutParams(-1, dp(124)))
-            val grid = couiIconStudio()
+            val grid = iconStudio
             val previewGrid = previewScope == "icons"
             val previewMaxDp = minOf(if (appEditor) 176 else if (previewGrid) 216 else 152,
                 maxOf(104, resources.configuration.screenHeightDp / 4))
@@ -717,7 +887,7 @@ class MainActivity : AppCompatActivity() {
                     })
                 }
             }
-            val expandedTitle = text(screenTitle(), 32f, bold = true).apply {
+            val expandedTitle = text(screenTitle(screen), 32f, bold = true).apply {
                 isAccessibilityHeading = true
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -738,7 +908,7 @@ class MainActivity : AppCompatActivity() {
             // The moving title belongs below the backdrop, just like scrolling content.
             // Never crop it at the toolbar boundary: the backdrop performs the transition.
             viewport.addView(titleHost, 1, titleParams)
-            val compactTitle = text(screenTitle(), 18f, bold = true).apply {
+            val compactTitle = text(screenTitle(screen), 18f, bold = true).apply {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 alpha = 0f
@@ -746,11 +916,11 @@ class MainActivity : AppCompatActivity() {
             }
             val controls = row().apply {
                 setPaddingRelative(dp(12), 0, dp(12), 0)
-                if (!rootTab() && navigation.canGoBack) addView(
+                if (!rootTab(screen) && navigation.canGoBack) addView(
                     couiChromeButton(R.drawable.ic_arrow_back, R.string.ui_back) { goBack() },
                     LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(6) })
                 addView(compactTitle, LinearLayout.LayoutParams(0, -2, 1f))
-                if (navigation.current.tab == 1) addView(
+                if (screen.tab == 1) addView(
                     couiChromeButton(R.drawable.ic_restart, R.string.ui_restart_launcher, action = ::restart),
                     LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
                 if (grid) addView(
@@ -826,11 +996,11 @@ class MainActivity : AppCompatActivity() {
             })
             shell.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
         }else shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        when(navigation.current){
+        when(screen){
             SettingsScreen.HOME -> buildOverview(body)
             SettingsScreen.MODULE -> buildModuleCategories(body)
             SettingsScreen.APP -> buildSettings(body)
-            SettingsScreen.COLORS -> coloringSection(body)
+            SettingsScreen.COLORS -> buildIconColorDetails(body)
             SettingsScreen.BLUR -> buildBlurSettings(body)
             SettingsScreen.ICONS -> buildIconSettings(body)
             SettingsScreen.FOLDERS -> folderSection(body)
@@ -840,53 +1010,102 @@ class MainActivity : AppCompatActivity() {
             SettingsScreen.APP_ICONS -> Unit
             SettingsScreen.APP_ICON_EDITOR -> buildAppIconEditor(body)
             SettingsScreen.POSITIONS -> desktopDesignerSection(body)
-            SettingsScreen.WALLPAPERS -> buildWallpaperSettings(body)
+            SettingsScreen.WALLPAPERS,SettingsScreen.PERSONALIZATION -> buildAppearancePresets(body)
             SettingsScreen.BEHAVIOR -> buildBehaviorSettings(body)
             SettingsScreen.DEVELOPER -> buildDeveloperSettings(body)
             SettingsScreen.COUI_GALLERY -> CouiGallery(this, ::couiPopup).addTo(body)
             SettingsScreen.ANIMATIONS -> buildAnimationSettings(body)
             SettingsScreen.ICON_STUDIO -> buildIconStudio(body)
             SettingsScreen.WORKSPACE -> buildWorkspaceCategories(body)
-            SettingsScreen.PERSONALIZATION -> {
-                buildWallpaperSettings(body)
-                settingsTransferSection(body)
-            }
         }
-        if(!couiIconStudio() && navigation.current.tab==1 && navigation.current !in setOf(SettingsScreen.MODULE,SettingsScreen.WORKSPACE,SettingsScreen.PERSONALIZATION,SettingsScreen.APP_ICONS,SettingsScreen.APP_ICON_EDITOR) &&
-            (navigation.current!=SettingsScreen.ICON_STUDIO || iconPanel!=0))
+        if(!iconStudio && screen.tab==1 && screen !in setOf(SettingsScreen.MODULE,SettingsScreen.WORKSPACE,SettingsScreen.PERSONALIZATION,SettingsScreen.APP_ICONS,SettingsScreen.APP_ICON_EDITOR) &&
+            screen!=SettingsScreen.ICON_STUDIO && !(useCoui && screen in setOf(SettingsScreen.DESKTOP,SettingsScreen.POSITIONS)))
             add(body,text(getString(R.string.ui_reset_hold_hint),12f,true),top=20)
-        screenHost.addView(shell,FrameLayout.LayoutParams(-1,-1));activeShell=shell
-        visibleScreen=navigation.current
+        screenHost.addView(shell,FrameLayout.LayoutParams(-1,-1))
         updateScreenInsets()
-        val y=scrollOffsets[visibleScreen] ?: 0
+        val y=scrollOffsets[screen] ?: 0
         scroll.post {scroll.scrollTo(0,y)}
-        updateGates();updateStatus();updateNavigationPill()
-        if(animate && old!=null && ValueAnimator.areAnimatorsEnabled()){
-            val distance=dp(24).toFloat()*if(backwards)-1 else 1
-            shell.alpha=0f;shell.translationX=distance
-            old.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            old.animate().alpha(0f).translationX(-distance*.5f).setDuration(180).withEndAction {screenHost.removeView(old)}.start()
-            shell.animate().alpha(1f).translationX(0f).setDuration(280).setInterpolator(CherryMotion).start()
-        }else if(old!=null)screenHost.removeView(old)
+        return shell
+    }
+
+    private fun slideTabs(from:SettingsScreen,to:SettingsScreen,old:View,middle:View?,target:View){
+        val pages=buildList {
+            add(from.tab to old)
+            if(middle!=null)add(SettingsScreen.MODULE.tab to middle)
+            add(to.tab to target)
+        }
+        val surface=color(M.attr.colorSurface)
+        for((_,view) in pages){
+            view.setBackgroundColor(surface)
+            if(view!==target)view.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        screenHost.sliding=true
+        moduleRestart?.alpha=0f
+        val motion=ValueAnimator.ofFloat(from.tab.toFloat(),to.tab.toFloat()).apply {
+            duration=if(middle==null)350L else 520L
+            interpolator=android.view.animation.PathInterpolator(.34f,0f,.24f,1f)
+            addUpdateListener {positionTabs(pages,it.animatedValue as Float)}
+            addListener(object:android.animation.AnimatorListenerAdapter(){
+                override fun onAnimationEnd(animation:android.animation.Animator){
+                    target.translationX=0f
+                    screenHost.removeView(old)
+                    if(middle!=null)screenHost.removeView(middle)
+                    screenHost.sliding=false
+                    tabMotion=null
+                    moduleRestart?.alpha=1f
+                    bottomPill?.invalidateBackdrop()
+                    val next=queuedTab
+                    queuedTab=null
+                    if(next!=null && !isDestroyed && navigation.current==to)navigate(next.screen,next.preview)
+                }
+            })
+        }
+        tabMotion=motion
+        positionTabs(pages,from.tab.toFloat())
+        target.doOnPreDraw {
+            // The destination can host a new Compose tree. Let the initial
+            // layout draw before starting the clock for the page movement.
+            target.postOnAnimation { if(tabMotion===motion)motion.start() }
+        }
+    }
+
+    private fun positionTabs(pages:List<Pair<Int,View>>,tab:Float){
+        val direction=if(screenHost.layoutDirection==View.LAYOUT_DIRECTION_RTL)-1 else 1
+        for((index,view) in pages)view.translationX=(index-tab)*screenHost.width*direction
+        bottomPill?.invalidateBackdrop()
+    }
+
+    private fun resetModuleNavigation(){
+        bottomPill?.let {
+            it.alpha=1f
+            it.isEnabled=true
+            if(useCoui)it.visibility=if(rootTab())View.VISIBLE else View.GONE
+        }
     }
     private fun updateNavigationPill(){
-        val tabs=listOf(SettingsScreen.HOME,SettingsScreen.MODULE,SettingsScreen.APP)
         if(bottomPill==null){
             val pill=CouiFloatingNavigationBar(this,
                 listOf(R.string.ui_nav_home,R.string.ui_nav_module,R.string.ui_settings).map(::getString),
                 listOf(R.drawable.ic_nav_home,R.drawable.ic_nav_module,R.drawable.ic_settings),
-                if (useCoui) { { currentScroll } } else null
-            ){index -> navigate(tabs[index])}
+                source=if (useCoui) { { if(screenHost.sliding)screenHost else currentScroll } } else null,
+                reserveDragRoom = useCoui,
+                slide={index,finished -> if(rootTab())navigate(rootTabs[index],preview=!finished)}
+            ){index -> navigate(rootTabs[index])}
             val width=minOf(resources.displayMetrics.widthPixels-dp(32),dp(CouiFloatingNavigationBar.THREE_ITEM_WIDTH_DP))
-            page.addView(pill,FrameLayout.LayoutParams(width,dp(CouiFloatingNavigationBar.HEIGHT_DP),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin=dp(12) + bottomInset()
+            val hostWidth = if (useCoui) minOf(resources.displayMetrics.widthPixels,
+                width + dp(CouiFloatingNavigationBar.DRAG_SIDE_DP * 2)) else width
+            val hostHeight = dp(if (useCoui) CouiFloatingNavigationBar.OVERFLOW_HEIGHT_DP else CouiFloatingNavigationBar.HEIGHT_DP)
+            page.addView(pill,FrameLayout.LayoutParams(hostWidth,hostHeight,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = navigationPillBottomMargin()
             })
             bottomPill=pill
         }
         bottomPill?.apply {
             val show = navigation.current!=SettingsScreen.APP_ICONS && (!useCoui || rootTab())
             select(navigation.current.tab)
-            visibility = if (show) View.VISIBLE else View.GONE
+            alpha=1f
+            isEnabled=true
+            visibility=if(show)View.VISIBLE else View.GONE
         }
         moduleRestart?.let {page.removeView(it)}
         moduleRestart=if(navigation.current.tab==1 && !useCoui && navigation.current!=SettingsScreen.APP_ICONS)restartButton().also {button ->
@@ -897,7 +1116,9 @@ class MainActivity : AppCompatActivity() {
     }
     private fun category(body:LinearLayout,title:Int,description:Int,screen:SettingsScreen){
         if (useCoui) {
-            add(body, card(couiValueRow(getString(title)) { navigate(screen) }), bottom = 12)
+            val tile=card(couiValueRow(getString(title)) { navigate(screen) })
+            sectionCards[screen]=tile
+            add(body,tile,bottom=12)
             return
         }
         val labels=column().apply {setPadding(dp(20),dp(16),dp(12),dp(16))}
@@ -906,7 +1127,9 @@ class MainActivity : AppCompatActivity() {
         val line=row()
         line.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
         line.addView(text("›",28f,true).apply {gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(40),-1))
-        add(body,card(line).apply {isClickable=true;isFocusable=true;contentDescription=getString(title)+". "+getString(description);setOnClickListener {haptic(it);navigate(screen)}},bottom=12)
+        val tile=card(line).apply {isClickable=true;isFocusable=true;contentDescription=getString(title)+". "+getString(description);setOnClickListener {haptic(it);navigate(screen)}}
+        sectionCards[screen]=tile
+        add(body,tile,bottom=12)
     }
     private fun buildModuleCategories(body:LinearLayout){
         if (useCoui) {
@@ -917,15 +1140,16 @@ class MainActivity : AppCompatActivity() {
             val desktop = ModuleTilePreview(this, desktopScopes.size, modulePreviewImages).apply {
                 desktopScopes.forEachIndexed { index, scope -> bindPreview(index, scope, appearanceSample(scope)) }
             }
-            val wallpapers = ModuleTilePreview(this, 0, modulePreviewImages)
-            loadWallpaperTile(wallpapers)
+            val presets = ModuleTilePreview(this, 1, modulePreviewImages).apply {
+                bindPreview(0, "appearance", appearanceSample("preset_desktop"))
+            }
             val tiles = listOf(
                 moduleTile(R.string.ui_group_icons, R.string.ui_tile_icons_detail,
                     SettingsScreen.ICON_STUDIO, icons),
                 moduleTile(R.string.ui_group_workspace, R.string.ui_tile_desktop_detail,
                     SettingsScreen.WORKSPACE, desktop),
                 moduleTile(R.string.ui_group_personalization, R.string.ui_tile_appearance_detail,
-                    SettingsScreen.PERSONALIZATION, wallpapers),
+                    SettingsScreen.PERSONALIZATION, presets),
                 moduleTile(R.string.ui_group_misc, R.string.ui_tile_other_detail,
                     SettingsScreen.BEHAVIOR, blurTileSummary())
             )
@@ -968,6 +1192,7 @@ class MainActivity : AppCompatActivity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(16), dp(16)))
         val tile = card(content)
+        sectionCards[screen]=tile
         ContinuousOutline.apply(preview) { CouiGeometry.insetRadius(tile.radius, inset.toFloat()) }
         tile.doOnLayout { preview.invalidateOutline() }
         rowRipple(tile, foreground = true)
@@ -1003,17 +1228,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadWallpaperTile(tile: ModuleTilePreview) {
-        val surface = color(M.attr.colorSurfaceContainerHigh)
-        val images = modulePreviewImages
-        executor.execute {
-            val bitmaps = runCatching { WallpaperCarousel.tileBitmaps(this, surface).map(images::bake) }.getOrDefault(emptyList())
-            if (bitmaps.isNotEmpty()) runOnUiThread {
-                if (tile.isAttachedToWindow && !isDestroyed) tile.showMedia(bitmaps)
-            }
-        }
-    }
-
     private fun moduleRow(parent:LinearLayout,icon:Int,title:Int,description:Int,screen:SettingsScreen,key:String?=null){
         if(parent.childCount>0)parent.addView(View(this).apply {
             setBackgroundColor(color(M.attr.colorOutlineVariant))
@@ -1029,6 +1243,7 @@ class MainActivity : AppCompatActivity() {
             contentDescription="$label. ${getString(description)}"
             setOnClickListener {haptic(it);navigate(screen)}
         }
+        sectionCards[screen]=target
         val image=AppCompatImageView(this).apply {
             setImageResource(icon)
             val inset=dp(if(useCoui)0 else 10)
@@ -1085,18 +1300,30 @@ class MainActivity : AppCompatActivity() {
         if (previewWallpaperLoading || isDestroyed) return
         previewWallpaperLoading = true
         val revision = previewWallpaperRevision
+        val needsGlyphs = previewGlyphs.isEmpty()
         executor.execute {
+            if(needsGlyphs){
+                val samples=runCatching { AppearanceIcons.system(this) }.getOrElse {
+                    GlassLogger.e("Preview","Unable to read system icons",it)
+                    emptyList()
+                }
+                runOnUiThread {
+                    if(!isDestroyed && previewGlyphs.isEmpty()){
+                        previewGlyphs=samples.ifEmpty { listOf(appPreviewIcon) }
+                        visiblePreviews.forEach { it.setLoadedSource(previewWallpaper,previewGlyphs,appPreviewIcon) }
+                        headerGlass?.invalidate()
+                    }
+                }
+            }
             val image = runCatching { PreviewWallpaper.read(this) }.getOrNull()
             image?.let {com.cosmod.launcherglass.util.AutoIconPalette.useWallpaper(it)}
-            val samples = if (previewGlyphs.isEmpty()) AppearanceIcons.system(this) else previewGlyphs
             runOnUiThread {
                 previewWallpaperLoading = false
                 if (!isDestroyed) {
                     if (revision == previewWallpaperRevision) {
                         previewWallpaper = image
-                        previewGlyphs = samples
                         previewWallpaperLoaded = true
-                        visiblePreviews.forEach { it.setLoadedSource(image, samples, appPreviewIcon) }
+                        visiblePreviews.forEach { it.setLoadedSource(image, previewGlyphs, appPreviewIcon) }
                         headerGlass?.invalidate()
                     } else reloadPreviewWallpaper()
                 }
@@ -1104,234 +1331,148 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun addIconConfigurator(shell:LinearLayout){
-        val labels=listOf(R.string.ui_choose,R.string.ui_nav_colors,R.string.ui_blur,R.string.ui_icon_design)
-        val bar=row().apply {setPadding(dp(16),0,dp(8),0)}
-        bar.addView(text(getString(R.string.ui_configure),16f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
-        val selector=com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonStyle).apply {
-            text=getString(labels[iconPanel.coerceIn(labels.indices)]);isAllCaps=false;minHeight=dp(48)
-            backgroundTintList=ColorStateList.valueOf(color(M.attr.colorSecondaryContainer))
-            val foreground=color(M.attr.colorOnSecondaryContainer)
-            setTextColor(foreground)
-            iconTint=ColorStateList.valueOf(foreground)
-            setIconResource(R.drawable.ic_expand_more)
-            iconGravity=com.google.android.material.button.MaterialButton.ICON_GRAVITY_END
-            iconSize=dp(18)
-            setOnClickListener {anchor ->
-                PopupMenu(this@MainActivity,anchor).apply {
-                    labels.forEachIndexed {index,title -> menu.add(0,index,index,title).isChecked=iconPanel==index}
-                    menu.setGroupCheckable(0,true,true)
-                    setOnMenuItemClickListener {item ->iconPanel=item.itemId;showPage(false);true}
-                }.show()
+    private fun appearanceChoice(label:Int,key:String,options:List<Pair<Int,Int>>):View {
+        return labeledChoiceRow(label,options,{number(key)}) { value ->
+            if(value!=number(key)){
+                save(key,value) { if(key==AutoIconStyle.MATERIAL)putBoolean(AutoIconStyle.BACKGROUND,true) }
+                if(key==AutoIconStyle.SOURCE || key==AutoIconStyle.MATERIAL)showPage(modeChange=true)
             }
         }
-        bar.addView(selector,LinearLayout.LayoutParams(-2,-2))
-        shell.addView(card(bar).apply {radius=dp(18).toFloat()},LinearLayout.LayoutParams(-1,-2).apply {marginStart=dp(20);marginEnd=dp(20)})
     }
+
+    private fun labeledChoiceRow(label:Int,options:List<Pair<Int,Int>>,current:()->Int,choose:(Int)->Unit):View {
+        val choices=options.map { (value,title) -> value to getString(title) }
+        val selected=text("",14f,muted=true).apply { gravity=Gravity.END }
+        fun update(){selected.text=choices.firstOrNull { it.first==current() }?.second ?: choices.first().second}
+        update()
+        refreshers.add(::update)
+        return couiValueRow(getString(label),selected,dropdown=true) { anchor ->
+            couiPopup(anchor,choices,current()) {value ->
+                if(value!=current()){
+                    if(navigation.current!=SettingsScreen.ICON_STUDIO)settingsBody?.let {layoutTransition(it)}
+                    choose(value)
+                    update()
+                }
+            }
+        }
+    }
+
     private fun buildIconStudio(body:LinearLayout){
-        val engine = column().apply { setPadding(dp(12),dp(12),dp(12),dp(12)) }
-        add(engine, autoChoice(AutoIconStyle.ENGINE, listOf(1 to getString(R.string.ui_auto_icons_auto),
-            0 to getString(R.string.ui_auto_icons_custom))))
-        add(body,card(engine),bottom=12)
-        if(number(AutoIconStyle.ENGINE)==1){buildAutoIconStudio(body);return}
-        if (useCoui) {
-            buildCouiIconStudio(body)
-            return
-        }
-        when(iconPanel){
-            1 -> coloringSection(body)
-            2 -> {buildBlurSettings(body);folderSection(body)}
-            3 -> {buildIconSettings(body);category(body,R.string.ui_nav_folders,R.string.ui_nav_folders_hint,SettingsScreen.FOLDERS)}
-        }
-    }
-
-    private fun autoChoice(key:String, choices:List<Pair<Int,String>>):View {
-        if (key == AutoIconStyle.THEME) {
-            return FloatingNavigationPill(this, choices.map { it.second }, null, useCoui,
-                compactHeight = 28, refract = false) { index ->
-                save(key, choices[index].first)
-                showPage(false)
-            }.apply { select(choices.indexOfFirst { it.first == number(key) }) }
-        }
-        if (useCoui) {
-            return FloatingNavigationPill(this, choices.map { it.second }, null, true,
-                compactHeight = 40, refract = false, trackTint = color(M.attr.colorSurfaceContainerHigh),
-                selectionTint = color(M.attr.colorOutlineVariant)) { index ->
-                save(key, choices[index].first)
-                showPage(false)
-            }.apply { select(choices.indexOfFirst { it.first == number(key) }.coerceAtLeast(0), false) }
-        }
-        val strip=row().apply {
-            setPadding(dp(3),dp(3),dp(3),dp(3))
-            background=GradientDrawable().apply {cornerRadius=dp(999).toFloat();setColor(color(M.attr.colorSurfaceContainerHigh))}
-        }
-        for((choice,label) in choices){
-            val selected=number(key)==choice
-            strip.addView(TextView(this).apply {
-                text=label;textSize=14f;gravity=Gravity.CENTER
-                setTextColor(if(selected)color(M.attr.colorSurface)else secondaryText)
-                background=GradientDrawable().apply {
-                    cornerRadius=dp(999).toFloat()
-                    setColor(if(selected)onSurface else Color.TRANSPARENT)
-                }
-                isSelected=selected;isFocusable=true
-                contentDescription=label
-                setOnClickListener {
-                    if(number(key)!=choice){haptic(it);save(key,choice);showPage(false)}
-                }
-            },LinearLayout.LayoutParams(0,dp(42),1f))
-        }
-        return strip
-    }
-
-    private fun buildAutoIconStudio(body:LinearLayout){
-        val controls=column().apply {setPadding(0,dp(12),0,dp(12))}
-        val looks=row().apply {gravity=Gravity.TOP;setPadding(dp(8),0,dp(8),0)}
-        for((look,title) in listOf(AutoIconStyle.DEFAULT to R.string.ui_auto_icons_default,
-            AutoIconStyle.DARK to R.string.ui_auto_icons_dark,AutoIconStyle.CLEAR to R.string.ui_auto_icons_clear,
-            AutoIconStyle.TINTED to R.string.ui_auto_icons_tinted)){
-            looks.addView(materialOption(number(SettingsProvider.KEY_BLUR_STYLE),getString(title),look){
-                save(AutoIconStyle.LOOK,look);showPage(false)
+        val controls=column()
+        val look=AutoIconStyle.visibleLook(number(AutoIconStyle.LOOK))
+        val looks=row().apply {gravity=Gravity.TOP;setPaddingRelative(dp(8),0,dp(8),0)}
+        for((choice,title) in listOf(AutoIconStyle.DEFAULT to R.string.ui_auto_icons_default,
+            AutoIconStyle.CLEAR to R.string.ui_auto_icons_clear,AutoIconStyle.TINTED to R.string.ui_auto_icons_tinted)){
+            looks.addView(materialOption(getString(title),choice){
+                if(choice!=look){save(AutoIconStyle.LOOK,choice);showPage(modeChange=true)}
             },LinearLayout.LayoutParams(0,-2,1f))
         }
-        add(controls,looks,top=8,bottom=16)
-        val look=number(AutoIconStyle.LOOK)
-        add(controls,text(getString(when(look){
-            AutoIconStyle.DEFAULT->R.string.ui_auto_icons_default_hint
-            AutoIconStyle.DARK->R.string.ui_auto_icons_dark_hint
-            AutoIconStyle.CLEAR->R.string.ui_auto_icons_clear_hint
-            else->R.string.ui_auto_icons_tinted_hint
-        }),13f,true).apply {setPadding(dp(20),0,dp(20),dp(12))})
+        add(controls,looks,top=12,bottom=8)
+        divider(controls)
+        val themeKey=AutoIconStyle.themeKey(look)
+        val themes=listOf(1,2,0)
+        val theme=FloatingNavigationPill(this,listOf(getString(R.string.ui_icons_light),
+            getString(R.string.ui_icons_dark),getString(R.string.ui_auto_icons_auto)),null,useCoui,
+            compactHeight=34,refract=false,trackTint=color(M.attr.colorSurfaceContainerHigh),
+            selectionTint=color(M.attr.colorOutlineVariant)) { index ->
+            if(themes[index]!=number(themeKey))save(themeKey,themes[index])
+        }.apply { contentDescription=getString(R.string.ui_icon_theme) }
+        fun syncTheme(){theme.select(themes.indexOf(number(themeKey)).coerceAtLeast(0),false)}
+        syncTheme()
+        refreshers.add(::syncTheme)
+        add(controls,column().apply {
+            setPaddingRelative(dp(16),dp(6),dp(16),dp(8))
+            add(this,theme)
+        })
         if(look==AutoIconStyle.TINTED){
             divider(controls)
-            add(controls,autoChoice(AutoIconStyle.SOURCE,listOf(0 to getString(R.string.ui_auto_icons_wallpaper),
-                1 to getString(R.string.ui_auto_icons_manual))),top=14,bottom=10)
+            add(controls,appearanceChoice(R.string.ui_color_palette,AutoIconStyle.SOURCE,listOf(
+                0 to R.string.ui_auto_icons_wallpaper,1 to R.string.ui_auto_icons_manual)))
             if(number(AutoIconStyle.SOURCE)==1){
-                val bands=mutableListOf<ColorBand>()
-                fun updateBands(){bands.forEach {it.setColor(number(AutoIconStyle.HUE),
-                    number(AutoIconStyle.SATURATION),number(AutoIconStyle.BRIGHTNESS))}}
-                for((component,key,label) in listOf(
-                    Triple(0,AutoIconStyle.HUE,R.string.ui_auto_icons_hue),
-                    Triple(1,AutoIconStyle.SATURATION,R.string.ui_auto_icons_saturation),
-                    Triple(2,AutoIconStyle.BRIGHTNESS,R.string.ui_blur_brightness))){
-                    val band=ColorBand(this,component,compact=true).apply {
-                        contentDescription=getString(label)
-                        onChange={value,finished ->
-                            prefs.edit().putInt(key,value).apply();updateBands()
-                            if(finished)save(key,value)
-                        }
-                    }
-                    bands.add(band);add(controls,band)
-                }
-                updateBands()
+                addColorBands(controls,listOf(AutoIconStyle.HUE,AutoIconStyle.SATURATION,AutoIconStyle.BRIGHTNESS),
+                    R.string.ui_custom_background_brightness)
             }
         }
-        if(look==AutoIconStyle.CLEAR || look==AutoIconStyle.TINTED){
-            divider(controls)
-            val themeTrack=row().apply {
-                setPaddingRelative(dp(24),0,dp(24),0)
-                addView(autoChoice(AutoIconStyle.THEME,listOf(1 to getString(R.string.ui_icons_light),
-                    2 to getString(R.string.ui_icons_dark),0 to getString(R.string.ui_auto_icons_auto))),
-                    LinearLayout.LayoutParams(-1,-2))
-            }
-            add(controls,themeTrack,top=14,bottom=8)
-            add(controls,text(getString(R.string.ui_auto_icons_theme_hint),12f,true)
-                .apply {setPadding(dp(20),dp(4),dp(20),dp(4))})
-        }
-        add(body,card(controls))
-        val supportsLiquid=android.os.Build.VERSION.SDK_INT>=33
+        divider(controls)
         val materials=buildList {
-            if(supportsLiquid)add(AutoIconStyle.LIQUID to getString(R.string.ui_coui_liquid))
-            add(AutoIconStyle.FROSTED to getString(R.string.ui_coui_frosted))
-            add(AutoIconStyle.COLOR_ONLY to getString(R.string.ui_mode_color))
+            if(android.os.Build.VERSION.SDK_INT>=33)add(AutoIconStyle.LIQUID to R.string.ui_coui_liquid)
+            add(AutoIconStyle.FROSTED to R.string.ui_coui_frosted)
+            add(AutoIconStyle.COLOR_ONLY to R.string.ui_mode_color)
+            if(android.os.Build.VERSION.SDK_INT>=33)add(AutoIconStyle.CHRISTMAS to R.string.ui_mode_christmas)
         }
-        val effects=column()
-        add(effects,autoChoice(AutoIconStyle.MATERIAL,materials),top=8)
-        add(body,card(effects),top=12)
-        val material=number(AutoIconStyle.MATERIAL)
-        fun backgroundEnabled()=master() && bool(AutoIconStyle.BACKGROUND)
-        if(supportsLiquid && material==AutoIconStyle.LIQUID){
-            val lens=column()
-            collapsibleGroup(lens,getString(R.string.ui_mode_kyant),AutoIconStyle.EDGE_WIDTH,expanded=true) { details ->
-                add(details,slider(getString(R.string.ui_liquid_width),AutoIconStyle.EDGE_WIDTH,
-                    0,AutoIconStyle.range(AutoIconStyle.EDGE_WIDTH).last,"%",restore=true,onPreview={appearancePreview?.refresh()}))
-                divider(details)
-                add(details,slider(getString(R.string.ui_liquid_distortion),AutoIconStyle.REFRACTION,
-                    0,AutoIconStyle.range(AutoIconStyle.REFRACTION).last,"%",restore=true,onPreview={appearancePreview?.refresh()}))
-                if(bool(SettingsProvider.KEY_DEVELOPER_MODE) && bool(SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT)){
-                    divider(details)
-                    add(details,slider(getString(R.string.ui_kyant_highlight),AutoIconStyle.EDGE_HIGHLIGHT,
-                        0,AutoIconStyle.range(AutoIconStyle.EDGE_HIGHLIGHT).last,"%",restore=true,
-                        onPreview={appearancePreview?.refresh()}))
-                }
-            }
-            gate(lens,::backgroundEnabled)
-            add(body,lens,top=4)
-        }
-        space(body,12)
+        add(controls,appearanceChoice(R.string.ui_material_mode,AutoIconStyle.MATERIAL,materials))
+        divider(controls)
+        add(controls,switchRow(getString(R.string.ui_icon_weather_snow),AutoIconStyle.ICON_SNOW))
+        add(body,card(controls),bottom=12)
+
+        val detail=switchRow(getString(R.string.ui_icon_details),AutoIconStyle.DETAILS)
+        add(body,card(detail),bottom=12)
+        val detailed=bool(AutoIconStyle.DETAILS)
+        if(detailed)buildIconColorDetails(body,look)
         buildIconSettings(body)
-        if(material==AutoIconStyle.COLOR_ONLY)return
-        section(body,getString(R.string.ui_background_blur),"",AutoIconStyle.BACKGROUND,blurExpanded,
-            {blurExpanded=it},::master,::backgroundEnabled) { content ->
-            effectGroup(content,getString(R.string.ui_blur),AutoIconStyle.BLUR,
-                getString(R.string.ui_blur_radius),AutoIconStyle.BLUR_RADIUS,max=50,allowed=::backgroundEnabled,suffix="",
-                onPreview={appearancePreview?.refresh()})
-            effectGroup(content,getString(R.string.ui_blur_tone),AutoIconStyle.TONE,
-                getString(R.string.ui_blur_brightness),AutoIconStyle.BLUR_LIGHTENING,allowed=::backgroundEnabled,
-                hint=getString(R.string.ui_blur_lightening_hint),onPreview={appearancePreview?.refresh()})
-            iconBlurLocations(content,AutoIconStyle.LOCATIONS,AutoIconStyle.DRAWER,AutoIconStyle.FOLDER_ICONS,::backgroundEnabled)
-        }
+        buildBlurSettings(body,detailed)
+        if(!detailed)return
+        val iconSize=DesktopSizing.ranges.getValue(DesktopSizing.ICON_SCALE)
+        val size=slider(getString(R.string.ui_coui_icon_size),DesktopSizing.ICON_SCALE,
+            iconSize.first,iconSize.last,"%",restore=true)
+        gate(size){master() && bool(ModuleFeatures.DESKTOP) && bool(ModuleFeatures.LAYOUT)}
+        val layout=column()
+        add(layout,size)
+        divider(layout)
+        add(layout,sectionEntry(R.string.ui_folders,SettingsScreen.FOLDERS))
+        add(body,card(layout),bottom=12)
     }
 
-    private fun buildCouiIconStudio(body: LinearLayout) {
-        val controls = column()
-        val material = SettingsProvider.KEY_BLUR_STYLE
-        val modes = listOf(
-            SettingsProvider.BLUR_STYLE_KYANT to R.string.ui_coui_liquid,
-            SettingsProvider.BLUR_STYLE_FROSTED to R.string.ui_coui_frosted,
-            SettingsProvider.BLUR_STYLE_COLOR to R.string.ui_mode_color,
-            null to R.string.ui_coui_off
-        ).filter { it.first != SettingsProvider.BLUR_STYLE_KYANT || android.os.Build.VERSION.SDK_INT >= 33 }
-        val materials = row().apply { gravity = Gravity.TOP; setPaddingRelative(dp(6), 0, dp(6), 0) }
-        for ((mode, name) in modes) {
-            val tile = materialOption(mode, getString(name)) {
-                if (mode == null) save(ModuleFeatures.ICONS, false)
-                else save(material, mode) {
-                    putBoolean(ModuleFeatures.ICONS, true)
-                    putBoolean(SettingsProvider.KEY_BLUR_ENABLED, true)
-                }
+    private fun buildIconColorDetails(body:LinearLayout,look:Int=AutoIconStyle.visibleLook(number(AutoIconStyle.LOOK))){
+        if(look==AutoIconStyle.DEFAULT)return
+        val controls=column()
+        if(look==AutoIconStyle.CLEAR){
+            flatSlider(controls,R.string.ui_custom_background_brightness,AutoIconStyle.CLEAR_COLOR_BRIGHTNESS,
+                minimum=-1,neutral=-1)
+            flatSlider(controls,R.string.ui_blur_brightness,AutoIconStyle.CLEAR_PLATE_BRIGHTNESS)
+        }
+        if(controls.childCount>0)divider(controls)
+        add(controls,switchRow(getString(R.string.ui_custom_icon_logo_color),AutoIconStyle.LOGO_COLOR))
+        val colors=column()
+        if(look==AutoIconStyle.CLEAR){
+            flatSlider(colors,R.string.ui_custom_logo_brightness,CustomIconTone.CLEAR_BRIGHTNESS)
+        }else addColorBands(colors,listOf(CustomIconTone.HUE,CustomIconTone.SATURATION,CustomIconTone.BRIGHTNESS),
+            R.string.ui_custom_logo_brightness)
+        fun sync(){colors.visibility=if(bool(AutoIconStyle.LOGO_COLOR))View.VISIBLE else View.GONE}
+        sync()
+        refreshers.add(::sync)
+        add(controls,colors)
+        gate(controls,::master)
+        add(body,card(controls),bottom=12)
+    }
+
+    private fun addColorBands(parent:LinearLayout,keys:List<String>,brightnessLabel:Int){
+        val labels=listOf(R.string.ui_hue,R.string.ui_saturation,brightnessLabel)
+        val values=IntArray(keys.size){number(keys[it])}
+        val bands=keys.mapIndexed { index,key ->
+            val label=getString(labels[index])
+            val control=ColorBand(this,index,compact=true,insetDp=16f).apply { contentDescription=label }
+            add(parent,text(label,13f,muted=true).apply { setPaddingRelative(dp(16),dp(4),dp(16),0) })
+            add(parent,control)
+            control
+        }
+        bands.forEachIndexed { index,control ->
+            control.onChange={value,finished ->
+                values[index]=value
+                if(finished)save(keys[index],value)
+                else bands.forEach { it.setColor(values[0],values[1],values[2]) }
             }
-            materials.addView(tile, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        add(controls, materials, top = 12, bottom = 12)
-        divider(controls)
-        coloringSection(controls, inline = true)
-        divider(controls)
-        val iconSize = DesktopSizing.ranges.getValue(DesktopSizing.ICON_SCALE)
-        val sizeControl = slider(getString(R.string.ui_coui_icon_size), DesktopSizing.ICON_SCALE,
-            iconSize.first, iconSize.last, "%", restore = true)
-        gate(sizeControl) { bool(ModuleFeatures.DESKTOP) && bool(ModuleFeatures.LAYOUT) }
-        add(controls, sizeControl)
-        divider(controls)
-        add(controls, couiValueRow(getString(R.string.ui_background_blur)) { navigate(SettingsScreen.BLUR) })
-        divider(controls)
-        add(controls, couiValueRow(getString(R.string.ui_icon_design)) { navigate(SettingsScreen.ICONS) })
-        divider(controls)
-        add(controls, couiValueRow(getString(R.string.ui_folders)) { navigate(SettingsScreen.FOLDERS) })
-        val surface = card(controls).apply { radius = dp(14).toFloat() }
-        gates.add(0, Gate(surface, ::master))
-        add(body, surface)
-        val edgeHighlight = card(slider(getString(R.string.ui_kyant_highlight), SettingsProvider.KEY_KYANT_HIGHLIGHT,
-            0, 300, "%", restore = true, onPreview = { appearancePreview?.refresh() }), contentInset = 8)
-        val liquid = { number(material) == SettingsProvider.BLUR_STYLE_KYANT && android.os.Build.VERSION.SDK_INT >= 33 }
-        fun showEdgeHighlight() { edgeHighlight.visibility = if (liquid()) View.VISIBLE else View.GONE }
-        showEdgeHighlight()
-        refreshers.add(::showEdgeHighlight)
-        gate(edgeHighlight) { liquid() && blur() && bool(ModuleFeatures.ICONS) }
-        add(body, edgeHighlight, top = 12)
+        fun sync(){
+            if(bands.any { it.isEditing })return
+            keys.forEachIndexed { index,key -> values[index]=number(key) }
+            bands.forEach { it.setColor(values[0],values[1],values[2]) }
+        }
+        sync()
+        refreshers.add(::sync)
     }
 
-    private fun materialOption(mode: Int?, label: String, automaticLook: Int? = null, select: () -> Unit): View {
+    private fun materialOption(label: String, automaticLook: Int, select: () -> Unit): View {
         val tile = column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             isFocusable = true
@@ -1340,7 +1481,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { haptic(it); select() }
         }
         val previewSize = dp(52)
-        val preview = appearanceSample("icons", mode = mode, single = true, automaticLook = automaticLook)
+        val preview = appearanceSample("icons", single = true, automaticLook = automaticLook)
         val border = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
         val holder = FrameLayout(this).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -1354,9 +1495,7 @@ class MainActivity : AppCompatActivity() {
         }
         add(tile, title, top = 5)
         val refresh = {
-            val enabled = bool(ModuleFeatures.ICONS)
-            val selected = if(automaticLook!=null) automaticLook==number(AutoIconStyle.LOOK)
-                else if (mode == null) !enabled else enabled && mode == number(SettingsProvider.KEY_BLUR_STYLE)
+            val selected = automaticLook==AutoIconStyle.visibleLook(number(AutoIconStyle.LOOK))
             tile.isSelected = selected
             border.setStroke(dp(2), if (selected) primary else Color.TRANSPARENT)
             title.setTextColor(if (selected) onSurface else secondaryText)
@@ -1429,32 +1568,23 @@ class MainActivity : AppCompatActivity() {
     }
     private fun buildWorkspaceCategories(body:LinearLayout){
         if (useCoui) {
-            val layout = column()
-            val masterRow=row().apply {minimumHeight=dp(56);setPaddingRelative(dp(16),dp(4),dp(14),dp(4));rowRipple(this)}
-            masterRow.addView(AppCompatImageView(this).apply {
-                setImageResource(R.drawable.ic_nav_home);imageTintList=ColorStateList.valueOf(primary)
-                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },LinearLayout.LayoutParams(dp(24),dp(24)).apply {marginEnd=dp(16)})
-            masterRow.addView(text(getString(R.string.ui_group_workspace),16f),LinearLayout.LayoutParams(0,-2,1f))
-            val masterToggle=sectionSwitch(getString(R.string.ui_group_workspace),ModuleFeatures.DESKTOP)
-            masterRow.addView(masterToggle)
-            masterRow.setOnClickListener {masterToggle.performClick()}
-            add(layout,masterRow)
-            workspaceEntry(layout, R.drawable.ic_nav_module, R.string.ui_desktop_title, R.string.ui_nav_desktop_hint,
-                SettingsScreen.DESKTOP, ModuleFeatures.LAYOUT, primary)
-            workspaceEntry(layout, R.drawable.ic_module_dock, R.string.ui_nav_dock, R.string.ui_nav_dock_hint,
-                SettingsScreen.DOCK, SettingsProvider.KEY_DOCK_ENABLED, primary)
-            workspaceEntry(layout, R.drawable.ic_module_motion, R.string.ui_app_animation_title, R.string.ui_nav_animation_short,
-                SettingsScreen.ANIMATIONS, SettingsProvider.KEY_APP_WINDOW_TILT, primary)
-            workspaceEntry(layout, R.drawable.ic_module_image, R.string.ui_widgets, R.string.ui_nav_widgets_hint,
-                SettingsScreen.WIDGETS, null, primary)
-            workspaceEntry(layout, R.drawable.ic_module_folder, R.string.ui_nav_folders, R.string.ui_nav_folders_hint,
-                SettingsScreen.FOLDERS, SettingsProvider.KEY_FOLDER_BLUR_ENABLED, primary)
-            add(body, card(layout, contentInset = 8))
+            add(body,card(switchRow(getString(R.string.ui_group_workspace),ModuleFeatures.DESKTOP)),bottom=12)
+            val layout=column()
+            workspaceEntry(layout,R.string.ui_desktop_title,R.string.ui_nav_desktop_hint,SettingsScreen.DESKTOP) {bool(ModuleFeatures.LAYOUT)}
+            workspaceEntry(layout,R.string.ui_desktop_app_icons,R.string.ui_desktop_app_icons_hint,SettingsScreen.APP_ICONS)
+            workspaceEntry(layout,R.string.ui_nav_dock,R.string.ui_nav_dock_hint,SettingsScreen.DOCK) {bool(SettingsProvider.KEY_DOCK_ENABLED)}
+            workspaceEntry(layout,R.string.ui_nav_folders,R.string.ui_nav_folders_hint,SettingsScreen.FOLDERS) {bool(SettingsProvider.KEY_FOLDER_BLUR_ENABLED)}
+            add(body,card(layout),bottom=12)
+            val appearance=column()
+            workspaceEntry(appearance,R.string.ui_widgets,R.string.ui_nav_widgets_hint,SettingsScreen.WIDGETS) {widgetPreviewSwitches.any(::bool)}
+            workspaceEntry(appearance,R.string.ui_app_animation_title,R.string.ui_nav_animation_short,
+                SettingsScreen.ANIMATIONS) {bool(SettingsProvider.KEY_APP_WINDOW_TILT)}
+            add(body,card(appearance),bottom=12)
             return
         }
         val content=column()
         moduleRow(content,R.drawable.ic_nav_home,R.string.ui_desktop_title,R.string.ui_nav_desktop_hint,SettingsScreen.DESKTOP,ModuleFeatures.LAYOUT)
+        moduleRow(content,R.drawable.ic_nav_module,R.string.ui_desktop_app_icons,R.string.ui_desktop_app_icons_hint,SettingsScreen.APP_ICONS)
         moduleRow(content,R.drawable.ic_module_dock,R.string.ui_nav_dock,R.string.ui_nav_dock_hint,SettingsScreen.DOCK,SettingsProvider.KEY_DOCK_ENABLED)
         moduleRow(content,R.drawable.ic_module_motion,R.string.ui_app_animation_title,R.string.ui_nav_animation_short,SettingsScreen.ANIMATIONS,SettingsProvider.KEY_APP_WINDOW_TILT)
         moduleRow(content,R.drawable.ic_module_image,R.string.ui_widgets,R.string.ui_nav_widgets_hint,SettingsScreen.WIDGETS)
@@ -1462,28 +1592,22 @@ class MainActivity : AppCompatActivity() {
         add(body,card(content))
     }
 
-    private fun workspaceEntry(parent: LinearLayout, icon: Int, title: Int, hint: Int,
-        screen: SettingsScreen, key: String?, tint: Int) {
-        if (parent.childCount > 0) parent.addView(View(this).apply {
-            setBackgroundColor(color(M.attr.colorOutlineVariant))
-        }, LinearLayout.LayoutParams(-1, 1).apply { marginStart = dp(56); marginEnd = dp(16) })
+    private fun workspaceEntry(parent:LinearLayout,title:Int,hint:Int,screen:SettingsScreen,enabled:(()->Boolean)?=null) {
+        if(parent.childCount>0)divider(parent)
         val entry = row().apply {
-            minimumHeight = dp(56)
-            setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
+            minimumHeight=dp(64)
+            setPaddingRelative(dp(16),dp(16),dp(16),dp(16))
             rowRipple(this)
             isFocusable = true
             setOnClickListener { haptic(it); navigate(screen) }
         }
-        entry.addView(AppCompatImageView(this).apply {
-            setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(tint)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(16) })
-        entry.addView(text(getString(title), 16f).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        entry.addView(column().apply {
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            add(this,text(getString(title),16f))
+            add(this,text(getString(hint),13f,muted=true),top=3)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val status = text("", 13f, muted = true)
-        entry.addView(status, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        if(enabled!=null)entry.addView(status,LinearLayout.LayoutParams(-2,-2).apply {marginStart=dp(8)})
         entry.addView(AppCompatImageView(this).apply {
             setImageResource(R.drawable.ic_expand_more)
             rotation = if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) 90f else -90f
@@ -1491,60 +1615,135 @@ class MainActivity : AppCompatActivity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
         fun update() {
-            val enabled = bool(ModuleFeatures.DESKTOP) && if (key == null) widgetPreviewSwitches.any(::bool) else bool(key)
-            status.text = if (enabled) "" else getString(R.string.ui_state_off)
-            entry.contentDescription = "${getString(title)}. ${getString(if (enabled) R.string.ui_state_on else R.string.ui_state_off)}. ${getString(hint)}"
+            val state=enabled?.let {bool(ModuleFeatures.DESKTOP) && it()}
+            status.text=if(state==false)getString(R.string.ui_state_off)else ""
+            entry.contentDescription=listOfNotNull(getString(title),getString(hint),
+                state?.let {getString(if(it)R.string.ui_state_on else R.string.ui_state_off)}).joinToString(". ")
         }
         update()
         refreshers.add(::update)
+        sectionCards[screen]=entry
         add(parent, entry)
     }
-    private fun buildWallpaperSettings(body:LinearLayout){
-        val loading=text(getString(R.string.ui_theme_loading),14f,true)
-        add(body,loading,bottom=12)
-        val carousel=WallpaperCarousel(this,useCoui,{theme ->
-            executor.execute {
-                val copied=WallpaperProfiles.copyFrom(this,prefs,theme.profileKey)
-                if(copied)contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null)
-                runOnUiThread {if(!isDestroyed){
-                    refreshControls()
-                    Toast.makeText(this,if(copied)R.string.ui_theme_copied else R.string.ui_theme_no_profile,Toast.LENGTH_LONG).show()
-                }}
-            }
-        },{theme,button ->
-            button.isEnabled=false
-            executor.execute {
-                val opened=try {ThemeCatalog.preview(this,theme)}catch(_:Throwable){false}
-                runOnUiThread {
-                    button.isEnabled=true
-                    if(!opened && !isDestroyed)Toast.makeText(this,R.string.ui_theme_open_failed,Toast.LENGTH_LONG).show()
+
+    private fun sectionEntry(title:Int,screen:SettingsScreen):View =
+        couiValueRow(getString(title)) { navigate(screen) }.also {sectionCards[screen]=it}
+    private fun buildAppearancePresets(body:LinearLayout){
+        val material=CouiViewBackdrop { null }
+        val actions=row()
+        for((label,action) in listOf(
+            R.string.ui_save_preset to ::nameAppearancePreset,
+            R.string.ui_import_settings to ::choosePreset)){
+            actions.addView(CouiPresetButton(this,getString(label),material) {
+                haptic(actions);action()
+            },LinearLayout.LayoutParams(0,-2,1f).apply {if(label!=R.string.ui_save_preset)marginStart=dp(8)})
+        }
+        add(body,actions,bottom=16)
+        groupHeading(body,R.string.ui_presets)
+        val list=column()
+        appearanceList=list
+        add(body,list)
+        refreshAppearancePresets()
+    }
+
+    private fun refreshAppearancePresets(){
+        val list=appearanceList ?: return
+        executor.execute {
+            val entries=appearancePresets.entries()
+            runOnUiThread {
+                if(isDestroyed || appearanceList!==list)return@runOnUiThread
+                list.removeAllViews()
+                if(entries.isEmpty()){
+                    add(list,text(getString(R.string.ui_presets_empty),14f,muted=true).apply {
+                        setPaddingRelative(dp(16),dp(8),dp(16),dp(8))
+                    })
+                }else {
+                    val material=CouiViewBackdrop { null }
+                    entries.forEach { add(list,appearancePresetCard(it,material),bottom=12) }
                 }
             }
-        })
-        add(body,carousel,bottom=16)
-        executor.execute {
-            val themes=try {ThemeCatalog.load(this)}catch(t:Throwable){com.cosmod.launcherglass.util.GlassLogger.e("Themes","Theme catalogue load failed",t);emptyList()}
-            runOnUiThread {if(!isDestroyed && navigation.current in setOf(SettingsScreen.WALLPAPERS, SettingsScreen.PERSONALIZATION)){
-                loading.text=getString(when {
-                    themes.isEmpty() ->R.string.ui_theme_unavailable
-                    themes.first().source=="android" ->R.string.ui_theme_android_hint
-                    else ->R.string.ui_theme_system_apply_hint
-                })
-                carousel.show(themes)
-            }}
         }
-        val status=text(getString(R.string.ui_wallpaper_profiles_hint),14f,true)
-        add(body,status,bottom=16)
-        add(body,actionButton(primary = true).apply {
-            text=getString(R.string.ui_wallpaper_choose);isAllCaps=false
-            setOnClickListener {
-                haptic(it)
-                try {startActivity(Intent(Intent.ACTION_SET_WALLPAPER))}
-                catch(_:Exception){Toast.makeText(this@MainActivity,R.string.ui_wallpaper_picker_unavailable,Toast.LENGTH_LONG).show()}
-            }
-        },bottom=12)
-        add(body,text(getString(R.string.ui_wallpaper_sources_hint),13f,true))
     }
+
+    private fun appearancePresetCard(preset:AppearancePresets.Entry,material:CouiViewBackdrop):View {
+        val content=row().apply {setPaddingRelative(dp(16),dp(16),dp(16),dp(16))}
+        preset.preview?.let { bitmap ->
+            val previewWidth=dp(68)
+            val previewHeight=(previewWidth*bitmap.height.toFloat()/bitmap.width).roundToInt().coerceIn(dp(52),dp(184))
+            val image=ImageView(this).apply {
+                scaleType=ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(bitmap)
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                ContinuousOutline.apply(this){dp(14).toFloat()}
+                clipToOutline=true
+            }
+            content.addView(image,LinearLayout.LayoutParams(previewWidth,previewHeight).apply {marginEnd=dp(16)})
+        }
+        val copy=column()
+        add(copy,text(preset.name,16f,bold=true))
+        add(copy,text(formatPresetDate(preset.modified),12f,muted=true),top=4)
+        val actions=row()
+        val buttons=listOf(
+            Triple(R.drawable.ic_export_preset,getString(R.string.ui_export_preset_named,preset.name), {exportAppearancePreset(preset)}),
+            Triple(R.drawable.ic_delete_preset,getString(R.string.ui_delete_preset_named,preset.name), {deleteAppearancePreset(preset)}))
+        for((icon,label,action) in buttons){
+            actions.addView(CouiMaterialIconButton(this,onSurface,material,forceDark=false).apply {
+                setImageDrawable(getDrawable(icon))
+                contentDescription=label
+                setOnClickListener {haptic(it);action()}
+            },LinearLayout.LayoutParams(dp(48),dp(48)).apply {if(icon==R.drawable.ic_delete_preset)marginStart=dp(4)})
+        }
+        add(copy,actions,top=4)
+        add(copy,CouiPresetButton(this,getString(R.string.ui_apply_preset),material) {
+            haptic(copy)
+            confirmAppearancePreset(preset)
+        })
+        content.addView(copy,LinearLayout.LayoutParams(0,-2,1f))
+        return card(content)
+    }
+
+    private fun exportAppearancePreset(preset:AppearancePresets.Entry){
+        pendingPresetExport=preset.id
+        val filename=preset.name.map { char -> if(char in "/\\<>:\"|?*" || char.isISOControl()) '_' else char }.joinToString("")
+        try {exportSettings.launch("CherryPick-$filename.zip")}
+        catch(_:ActivityNotFoundException){
+            pendingPresetExport=null
+            presetToast(R.string.ui_file_picker_error)
+        }
+    }
+
+    private fun deleteAppearancePreset(preset:AppearancePresets.Entry){
+        MaterialAlertDialogBuilder(this).setTitle(R.string.ui_delete_preset)
+            .setMessage(getString(R.string.ui_delete_preset_confirmation,preset.name))
+            .setNegativeButton(R.string.ui_cancel,null)
+            .setPositiveButton(R.string.ui_delete_preset){_,_ ->
+                runPresetOperation {
+                    appearancePresets.delete(preset.id)
+                    runOnUiThread { if(!isDestroyed)refreshAppearancePresets() }
+                }
+            }.show()
+    }
+
+    private fun formatPresetDate(time:Long)=java.text.DateFormat.getDateTimeInstance(
+        java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT,resources.configuration.locales[0]).format(java.util.Date(time))
+
+    private fun nameAppearancePreset(){
+        if(savingAppearance)return
+        val field=EditText(this).apply {
+            isSingleLine=true
+            hint=getString(R.string.ui_preset_name)
+            filters=arrayOf(android.text.InputFilter.LengthFilter(AppearancePresets.NAME_LENGTH))
+            setText(formatPresetDate(System.currentTimeMillis()))
+            selectAll()
+        }
+        MaterialAlertDialogBuilder(this).setTitle(R.string.ui_save_preset)
+            .setView(column().apply {setPaddingRelative(dp(20),dp(6),dp(20),0);add(this,field)})
+            .setNegativeButton(R.string.ui_cancel,null)
+            .setPositiveButton(R.string.ui_save_preset){_,_ ->
+                saveAppearancePreset(field.text.toString().trim().ifEmpty {formatPresetDate(System.currentTimeMillis())})
+            }.show()
+    }
+
     private fun buildOverview(body:LinearLayout){
         val statusInset = if (useCoui) 16 else 20
         val groupGap = if (useCoui) 12 else 16
@@ -1568,122 +1767,255 @@ class MainActivity : AppCompatActivity() {
             val launcher = column()
             add(launcher, status)
             divider(launcher)
-            add(launcher, couiValueRow(getString(R.string.ui_restart_launcher), icon = R.drawable.ic_restart, action = ::restart))
+            add(launcher, couiValueRow(getString(R.string.ui_restart_launcher), icon = R.drawable.ic_nav_home, action = ::restart))
             add(body, card(launcher, contentInset = CouiGeometry.GROUP_INSET_DP), bottom = groupGap)
         } else add(body,card(status),bottom=groupGap)
         val warning=column().apply {setPadding(dp(20),dp(16),dp(20),dp(16))}
         add(warning,text(getString(R.string.ui_flux_only_title),16f,bold=true).apply {
-            setTextColor(color(M.attr.colorOnTertiaryContainer))
+            setTextColor(Color.WHITE)
         })
         add(warning,text(getString(R.string.ui_flux_only_warning),14f).apply {
-            setTextColor(color(M.attr.colorOnTertiaryContainer))
+            setTextColor(Color.WHITE)
         },6)
-        val warningCard=card(warning).apply {setCardBackgroundColor(color(M.attr.colorTertiaryContainer))}
+        val warningCard=card(warning).apply {setCardBackgroundColor(fluxWarningRed)}
         fluxWarning=warningCard
         add(body,warningCard,bottom=groupGap)
         updateFluxWarning()
+        val authorUrl="https://t.me/naten_e_mire"
+        val credits=listOf(
+            "PixelLauncherEnhanced — Mahmud0808" to "https://github.com/Mahmud0808/PixelLauncherEnhanced",
+            "@anime_killer2009" to "https://t.me/anime_killer2009",
+            "Kostubet Topics" to "https://t.me/KostubetTopics",
+            getString(R.string.ui_ios_animation_author) to "https://t.me/bazik1337")
+        if(useCoui){
+            val links=androidx.compose.ui.platform.ComposeView(this)
+            links.setContent {
+                OverviewLinks(credits,
+                    onTelegram={haptic(links);openTelegram()},
+                    onSupport={haptic(links);openSupport()},
+                    onAuthor={haptic(links);openCredit(authorUrl)},
+                    onCredit={url -> haptic(links);openCredit(url)})
+            }
+            add(body,links)
+            return
+        }
         val shortcuts=column().apply {
-            val inset = dp(if (useCoui) CouiGeometry.GROUP_INSET_DP else 16)
+            val inset = dp(16)
             setPadding(inset,dp(8),inset,dp(8))
         }
-        val shortcutButtons = buildList {
-            if (!useCoui) add(actionButton().apply {
-                text=getString(R.string.ui_restart_launcher);isAllCaps=false;minHeight=dp(48);setIconResource(R.drawable.ic_restart)
-                setOnClickListener {haptic(it);restart(it)}
-            })
-            add(telegramButton())
-            add(supportButton())
-        }
-        shortcutButtons.forEachIndexed { index, button ->
-            add(shortcuts, button, bottom = if (index < shortcutButtons.lastIndex) (if (useCoui) 8 else 4) else 0)
-        }
-        val shortcutCard = card(shortcuts)
-        if (useCoui) shortcutCard.doOnLayout {
-            val radius = CouiGeometry.insetRadius(shortcutCard.radius, dp(CouiGeometry.GROUP_INSET_DP).toFloat()).roundToInt()
-            shortcutButtons.forEach { it.cornerRadius = radius }
-            shortcutButtons.forEach { button -> ContinuousOutline.apply(button) { button.cornerRadius.toFloat() } }
-        }
-        add(body,shortcutCard,bottom=groupGap)
-        val about=column().apply { setPadding(dp(statusInset),dp(statusInset),dp(statusInset),dp(if (useCoui) 16 else 12)) }
+        add(shortcuts,actionButton().apply {
+            text=getString(R.string.ui_restart_launcher);isAllCaps=false;minHeight=dp(48);setIconResource(R.drawable.ic_nav_home)
+            setOnClickListener {haptic(it);restart(it)}
+        },bottom=4)
+        add(shortcuts,telegramButton(),bottom=4)
+        add(shortcuts,supportButton())
+        add(body,card(shortcuts),bottom=groupGap)
+        val about=column().apply { setPadding(dp(statusInset),dp(statusInset),dp(statusInset),dp(12)) }
         add(about,text("v${BuildConfig.VERSION_NAME}",12f,true))
         add(about,text("by @immorgue",14f).apply {
             setTextColor(primary);minHeight=dp(48);gravity=Gravity.CENTER_VERTICAL
             contentDescription=getString(R.string.ui_author_profile)
             setOnClickListener {
                 haptic(it)
-                try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/naten_e_mire"))) }
+                try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(authorUrl))) }
                 catch(_:Exception) { Toast.makeText(context,getString(R.string.ui_telegram_error),Toast.LENGTH_SHORT).show() }
             }
         })
         add(about,text(getString(R.string.ui_credits_title),16f,bold=true),top=12)
-        val credits=listOf(
-            "PixelLauncherEnhanced — Mahmud0808" to "https://github.com/Mahmud0808/PixelLauncherEnhanced",
-            "@anime_killer2009" to "https://t.me/anime_killer2009",
-            "Kostubet Topics" to "https://t.me/KostubetTopics",
-            getString(R.string.ui_ios_animation_author) to "https://t.me/bazik1337")
-        fun openCredit(url: String) {
-            try {startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
-            catch(_:Exception){Toast.makeText(this,R.string.ui_link_error,Toast.LENGTH_SHORT).show()}
-        }
-        if (useCoui) {
-            for ((name, url) in credits) add(about, text(name, 14f).apply {
-                minHeight = dp(CouiGeometry.CONTROL_HEIGHT_DP)
-                gravity = Gravity.CENTER_VERTICAL
-                isFocusable = true
-                rowRipple(this)
-                setOnClickListener { haptic(it); openCredit(url) }
-            })
-        } else {
-            val ticker=CreditsTicker(this,credits,primary) {view,url -> haptic(view);openCredit(url)}
-            creditsTicker=ticker;ticker.setRunning(overviewResumed)
-            add(about,ticker)
-        }
-        add(body,card(about),top=if (useCoui) 0 else 24)
+        val ticker=CreditsTicker(this,credits,primary) {view,url -> haptic(view);openCredit(url)}
+        creditsTicker=ticker;ticker.setRunning(overviewResumed)
+        add(about,ticker)
+        add(body,card(about),top=24)
     }
-    private fun buildBlurSettings(body:LinearLayout){
-        blurStyleSelector(body)
-        val glass=column().apply {visibility=if(colorOnly())View.GONE else View.VISIBLE}
-        refreshers.add {glass.visibility=if(colorOnly())View.GONE else View.VISIBLE}
-        section(glass, getString(R.string.ui_background_blur), "", SettingsProvider.KEY_BLUR_ENABLED, blurExpanded,
-            { blurExpanded = it }, ::master, ::blur) { content ->
-            effectGroup(content,getString(R.string.ui_blur),SettingsProvider.KEY_BLUR_RADIUS_ENABLED,
-                getString(R.string.ui_blur_radius),SettingsProvider.KEY_BLUR_RADIUS,max=50,allowed=::blur,min=0,suffix="") { details ->
-                if(bool(SettingsProvider.KEY_DEVELOPER_MODE)) {
-                    val quality=slider(getString(R.string.ui_blur_quality),SettingsProvider.KEY_BLUR_QUALITY,0,100,"%",getString(R.string.ui_blur_quality_hint))
-                    gate(quality,::blur);add(details,quality)
+    private fun buildBlurSettings(body:LinearLayout,detailed:Boolean=bool(AutoIconStyle.DETAILS)){
+        val material=number(AutoIconStyle.MATERIAL)
+        val christmas=material==AutoIconStyle.CHRISTMAS && android.os.Build.VERSION.SDK_INT>=33
+        val bloom=column()
+        flatSlider(bloom,R.string.ui_bloom_strength,AutoIconStyle.BLOOM_STRENGTH)
+        flatSlider(bloom,R.string.ui_bloom_spread,AutoIconStyle.BLOOM_SPREAD)
+        divider(bloom)
+        add(bloom,appearanceChoice(R.string.ui_bloom_layer,AutoIconStyle.BLOOM_LAYER,listOf(
+            AutoIconStyle.BLOOM_WALLPAPER to R.string.ui_auto_icons_wallpaper,
+            AutoIconStyle.BLOOM_SHADER to R.string.ui_bloom_shader,
+            AutoIconStyle.BLOOM_BOTH to R.string.ui_bloom_both)))
+        gate(bloom,::master)
+        addSettingsDisclosure(body,R.string.ui_christmas_bloom,bloom) {
+            if(AutoIconStyle.effectiveBloom(number(AutoIconStyle.BLOOM_STRENGTH),
+                    number(AutoIconStyle.BLOOM_SPREAD))==0)getString(R.string.ui_effect_disabled) else null
+        }
+        if(material==AutoIconStyle.COLOR_ONLY)return
+        if(christmas)addChristmasSettings(body,::master)
+        val controls=column()
+        val background=AutoIconStyle.BACKGROUND
+        val tone=AutoIconStyle.TONE
+        val developer=bool(SettingsProvider.KEY_DEVELOPER_MODE)
+        if(christmas)add(controls,switchRow(getString(R.string.ui_christmas_blur),AutoIconStyle.CHRISTMAS_BLUR))
+        flatSlider(controls,R.string.ui_blur_radius,
+            if(christmas)AutoIconStyle.CHRISTMAS_BLUR_RADIUS else AutoIconStyle.BLUR_RADIUS,maximum=50,suffix="",
+            parentKey=if(christmas)AutoIconStyle.CHRISTMAS_BLUR else background,
+            groupKey=if(christmas)null else AutoIconStyle.BLUR,showSavedWhenOff=christmas)
+        if(detailed){
+            if(developer)flatSlider(controls,R.string.ui_blur_quality,SettingsProvider.KEY_BLUR_QUALITY,
+                hint=R.string.ui_blur_quality_hint,parentKey=background)
+            flatSlider(controls,R.string.ui_plate_opacity,AutoIconStyle.OPACITY,minimum=-1,neutral=-1,
+                hint=R.string.ui_plate_opacity_hint,parentKey=background,groupKey=tone)
+            flatSlider(controls,R.string.ui_blur_saturation,AutoIconStyle.PLATE_SATURATION,
+                maximum=200,neutral=100,hint=R.string.ui_blur_saturation_hint,parentKey=background,groupKey=tone)
+            flatSlider(controls,R.string.ui_blur_vibrancy,AutoIconStyle.BACKDROP_VIBRANCY,
+                maximum=200,neutral=100,hint=R.string.ui_blur_vibrancy_hint,parentKey=background,groupKey=tone)
+        }
+        flatSlider(controls,R.string.ui_blur_brightness,
+            if(christmas)AutoIconStyle.CHRISTMAS_BLUR_LIGHTENING else AutoIconStyle.BLUR_LIGHTENING,neutral=50,
+            hint=R.string.ui_blur_lightening_hint,parentKey=background,groupKey=tone)
+        if(android.os.Build.VERSION.SDK_INT>=33 && material==AutoIconStyle.LIQUID){
+            val optics=buildList {
+                add(R.string.ui_liquid_width to AutoIconStyle.EDGE_WIDTH)
+                add(R.string.ui_liquid_distortion to AutoIconStyle.REFRACTION)
+                if(developer && bool(SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT)){
+                    add(R.string.ui_kyant_highlight to AutoIconStyle.EDGE_HIGHLIGHT)
                 }
-
+                if(detailed){
+                    add(R.string.ui_kyant_dispersion to AutoIconStyle.DISPERSION)
+                    add(R.string.ui_kyant_vibrancy to AutoIconStyle.LENS_VIBRANCY)
+                }
             }
-            blurToneGroup(content)
-            iconBlurLocations(content,SettingsProvider.KEY_BLUR_LOCATIONS_ENABLED,SettingsProvider.KEY_DRAWER_BLUR_ENABLED,
-                SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED,::blur)
+            for((label,key) in optics){
+                flatSlider(controls,label,key,maximum=AutoIconStyle.range(key).last,
+                    neutral=if(key==AutoIconStyle.LENS_VIBRANCY)100 else 0,parentKey=background)
+            }
         }
-        add(body,glass)
+        if(detailed && developer && android.os.Build.VERSION.SDK_INT>=33 && (christmas || material==AutoIconStyle.LIQUID))
+            flatSlider(controls,R.string.ui_blur_transparency_experiment,AutoIconStyle.TRANSPARENCY,
+                hint=R.string.ui_blur_transparency_experiment_hint,parentKey=background)
+        flatSlider(controls,R.string.ui_drawer_blur,AutoIconStyle.DRAWER,maximum=1,
+            parentKey=background,groupKey=AutoIconStyle.LOCATIONS)
+        flatSlider(controls,R.string.ui_folder_blur,AutoIconStyle.FOLDER_ICONS,maximum=1,
+            hint=R.string.ui_folder_blur_description,parentKey=background,groupKey=AutoIconStyle.LOCATIONS)
+        gate(controls,::master)
+        if(navigation.current==SettingsScreen.BLUR)add(body,card(controls),bottom=12)
+        else addSettingsDisclosure(body,R.string.ui_background_blur,controls)
     }
-    private fun iconBlurLocations(parent:LinearLayout,key:String,drawerKey:String,folderKey:String,allowed:()->Boolean){
-        val group=column()
-        val details=column().apply {visibility=View.GONE}
-        divider(details)
-        add(details,switchRow(getString(R.string.ui_drawer_blur),drawerKey))
-        add(details,switchRow(getString(R.string.ui_folder_blur),folderKey,getString(R.string.ui_folder_blur_description)))
-        gate(details){allowed() && bool(key)}
-        add(group,switchRow(getString(R.string.ui_icon_blur),key,expanded=false) {open -> reveal(details,open)})
-        add(group,details)
-        add(parent,card(group,true),top=8,bottom=4)
+
+    private fun addChristmasSettings(body:LinearLayout,allowed:()->Boolean){
+        val controls=column()
+        flatSlider(controls,R.string.ui_christmas_frost_amount,AutoIconStyle.CHRISTMAS_FROST_AMOUNT)
+        flatSlider(controls,R.string.ui_christmas_frost,AutoIconStyle.CHRISTMAS_FROST)
+        flatSlider(controls,R.string.ui_christmas_cracks,AutoIconStyle.CHRISTMAS_CRACKS)
+        flatSlider(controls,R.string.ui_christmas_crack_transparency,AutoIconStyle.CHRISTMAS_CRACK_TRANSPARENCY)
+        flatSlider(controls,R.string.ui_christmas_rim_amount,AutoIconStyle.CHRISTMAS_RIM_AMOUNT)
+        flatSlider(controls,R.string.ui_christmas_rim,AutoIconStyle.CHRISTMAS_RIM)
+        flatSlider(controls,R.string.ui_christmas_refraction,AutoIconStyle.CHRISTMAS_REFRACTION)
+        divider(controls)
+        add(controls,text(getString(R.string.ui_christmas_color),16f).apply {
+            setPaddingRelative(dp(16),dp(14),dp(16),dp(6))
+        })
+        addColorBands(controls,listOf(AutoIconStyle.CHRISTMAS_HUE,AutoIconStyle.CHRISTMAS_SATURATION,
+            AutoIconStyle.CHRISTMAS_BRIGHTNESS),R.string.ui_brightness)
+        divider(controls)
+        add(controls,actionButton().apply {
+            text=getString(R.string.ui_christmas_regenerate)
+            setIconResource(R.drawable.ic_restart)
+            setOnClickListener {
+                haptic(it)
+                val previous=number(AutoIconStyle.CHRISTMAS_SEED)
+                val advance=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)
+                save(AutoIconStyle.CHRISTMAS_SEED,((previous.toLong()+advance)%Int.MAX_VALUE).toInt())
+            }
+        },top=8,bottom=8)
+        gate(controls,allowed)
+        addSettingsDisclosure(body,R.string.ui_mode_christmas,controls)
     }
+
     private fun buildIconSettings(body:LinearLayout){
-        section(body, getString(R.string.ui_icon_design), getString(R.string.ui_icon_design_hint), SettingsProvider.KEY_DESIGN_ENABLED, designExpanded,
-            { designExpanded = it }, ::master, ::design) { content ->
-            effectGroup(content, getString(R.string.ui_icon_contour), SettingsProvider.KEY_ICON_STROKE,
-                getString(R.string.ui_contour_opacity), SettingsProvider.KEY_STROKE_OPACITY)
-            glyphOutlineGroup(content)
-            effectGroup(content, getString(R.string.ui_logo_bottom_shade), SettingsProvider.KEY_GLYPH_BOTTOM_SHADE_ENABLED,
-                getString(R.string.ui_logo_bottom_shade_strength), SettingsProvider.KEY_GLYPH_BOTTOM_SHADE)
-            effectGroup(content, getString(R.string.ui_logo_shadow), SettingsProvider.KEY_GLYPH_SHADOW,
-                getString(R.string.ui_logo_shadow_opacity), SettingsProvider.KEY_SHADOW_OPACITY)
-            effectGroup(content, getString(R.string.ui_icon_depth), SettingsProvider.KEY_VOLUME_ENABLED,
-                getString(R.string.ui_depth_strength), SettingsProvider.KEY_GRADIENT_OPACITY)
+        val controls=column()
+        val design=SettingsProvider.KEY_DESIGN_ENABLED
+        val christmas=number(AutoIconStyle.MATERIAL)==AutoIconStyle.CHRISTMAS
+        val effects=mutableListOf<Pair<String,String>>()
+        fun effectSlider(label:Int,key:String,group:String){
+            effects.add(key to group)
+            flatSlider(controls,label,key,parentKey=design,groupKey=group)
         }
+        if(!christmas)effectSlider(R.string.ui_contour_opacity,SettingsProvider.KEY_STROKE_OPACITY,
+            SettingsProvider.KEY_ICON_STROKE)
+        effectSlider(R.string.ui_logo_outline_opacity,SettingsProvider.KEY_GLYPH_STROKE_OPACITY,
+            SettingsProvider.KEY_GLYPH_STROKE)
+        flatSlider(controls,R.string.ui_logo_outline_width,SettingsProvider.KEY_GLYPH_STROKE_WIDTH,
+            parentKey=design,groupKey=SettingsProvider.KEY_GLYPH_STROKE,showSavedWhenOff=true)
+        flatSlider(controls,R.string.ui_logo_outline_brightness,SettingsProvider.KEY_GLYPH_STROKE_BRIGHTNESS,
+            parentKey=design,groupKey=SettingsProvider.KEY_GLYPH_STROKE,showSavedWhenOff=true)
+        effectSlider(R.string.ui_logo_bottom_shade,SettingsProvider.KEY_GLYPH_BOTTOM_SHADE,
+            SettingsProvider.KEY_GLYPH_BOTTOM_SHADE_ENABLED)
+        effectSlider(R.string.ui_logo_shadow_opacity,SettingsProvider.KEY_SHADOW_OPACITY,
+            SettingsProvider.KEY_GLYPH_SHADOW)
+        if(!christmas)effectSlider(R.string.ui_depth_strength,SettingsProvider.KEY_GRADIENT_OPACITY,
+            SettingsProvider.KEY_VOLUME_ENABLED)
+        gate(controls,::master)
+        addSettingsDisclosure(body,R.string.ui_icon_design,controls) {
+            val active=bool(design) && effects.any { (key,group) -> bool(group) && number(key)>0 }
+            if(active)null else getString(R.string.ui_effect_disabled)
+        }
+    }
+
+    private fun addSettingsDisclosure(body:LinearLayout,title:Int,controls:LinearLayout,toggle:View?=null,
+        status:(() -> String?)?=null) {
+        val group=column()
+        val name=getString(title)
+        val label=text(name,16f,bold=true).apply { isAccessibilityHeading=true }
+        val statusView=status?.let {
+            text("",13f,muted=true).apply {
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                maxLines=1
+            }
+        }
+        val arrow=AppCompatImageView(this).apply {
+            setImageResource(R.drawable.ic_expand_more)
+            imageTintList=ColorStateList.valueOf(secondaryText)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val header=row()
+        fun updateState(expanded:Boolean){
+            val value=status?.invoke()
+            statusView?.apply {
+                text=value.orEmpty()
+                visibility=if(value==null)View.GONE else View.VISIBLE
+            }
+            val state=getString(if(expanded)R.string.ui_collapse else R.string.ui_expand)
+            header.stateDescription=if(value==null)state else "$value, $state"
+        }
+        if(status!=null)refreshers.add {updateState(title in expandedSettingsSections)}
+        fun update(animate:Boolean){
+            val expanded=title in expandedSettingsSections
+            val rotation=if(expanded)180f else 0f
+            if(animate)arrow.animate().rotation(rotation).setDuration(340L).setInterpolator(disclosureTiming).start()
+            else arrow.rotation=rotation
+            updateState(expanded)
+            controls.importantForAccessibility=if(expanded)View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            if(animate && ValueAnimator.areAnimatorsEnabled())reveal(controls,expanded)
+            else controls.visibility=if(expanded)View.VISIBLE else View.GONE
+        }
+        add(group,header.apply {
+            minimumHeight=dp(48)
+            setPaddingRelative(dp(16),0,dp(16),0)
+            isFocusable=true
+            contentDescription=name
+            rowRipple(this)
+            if(statusView==null)addView(label,LinearLayout.LayoutParams(0,-2,1f))
+            else addView(row().apply {
+                addView(label,LinearLayout.LayoutParams(-2,-2))
+                addView(statusView,LinearLayout.LayoutParams(-2,-2).apply {marginStart=dp(8)})
+            },LinearLayout.LayoutParams(0,-2,1f))
+            toggle?.let { addView(it) }
+            addView(arrow,LinearLayout.LayoutParams(dp(20),dp(20)).apply {if(toggle!=null)marginStart=dp(12)})
+            setOnClickListener {
+                haptic(it)
+                if(!expandedSettingsSections.add(title))expandedSettingsSections.remove(title)
+                update(true)
+            }
+        })
+        add(group,controls)
+        update(false)
+        add(body,card(group),bottom=12)
     }
     private val widgetPreviewSwitches = listOf(SettingsProvider.KEY_PHOTO_WIDGET_BLUR,
         SettingsProvider.KEY_CLOCK_WIDGET_GLASS, SettingsProvider.KEY_WEATHER_WIDGET_GLASS)
@@ -1692,7 +2024,7 @@ class MainActivity : AppCompatActivity() {
         val matchOpacity = SettingsProvider.KEY_WIDGET_MATCH_ICON_OPACITY
         add(body,card(switchRow(getString(R.string.ui_widget_match_icon_opacity), matchOpacity,
             getString(R.string.ui_widget_match_icon_opacity_hint))),bottom=12)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && number(AutoIconStyle.MATERIAL)!=AutoIconStyle.CHRISTMAS) {
             val profile=column()
             add(profile,switchRow(getString(R.string.ui_widget_own_kyant),WidgetSettingsKeys.own,
                 getString(R.string.ui_widget_own_kyant_hint)))
@@ -1721,11 +2053,12 @@ class MainActivity : AppCompatActivity() {
             val preview = appearanceSample(scope).apply { setCornerRadius(dp(18).toFloat()) }
             val allowed = { master() && bool(ModuleFeatures.DESKTOP) &&
                 (blur() || colorOnly() || number(AutoIconStyle.ENGINE) == 1) }
-            val toggle = switchRow(getString(title), switchKey)
+            val toggle = if(useCoui)sectionSwitch(getString(title),switchKey) else switchRow(getString(title), switchKey)
             gate(toggle, allowed)
-            add(section, toggle)
+            if(!useCoui)add(section,toggle)
             section.addView(preview, LinearLayout.LayoutParams(-1, dp(107)).apply {
-                setMargins(dp(8), dp(4), dp(8), dp(6))
+                val inset=dp(if(useCoui)16 else 8)
+                setMargins(inset,dp(4),inset,dp(6))
             })
             val controls = column()
             val opacity=slider(getString(if (photo) R.string.ui_photo_widget_opacity else R.string.ui_widget_background_opacity),
@@ -1749,7 +2082,8 @@ class MainActivity : AppCompatActivity() {
             gate(controls) { allowed() && bool(switchKey) }
             add(section, controls)
             refreshers.add(preview::refresh)
-            add(body, card(section, contentInset = 8), bottom = 12)
+            if(useCoui)addSettingsDisclosure(body,title,section,toggle)
+            else add(body,card(section,contentInset=8),bottom=12)
         }
     }
     private fun buildBehaviorSettings(body:LinearLayout){
@@ -1787,8 +2121,7 @@ class MainActivity : AppCompatActivity() {
         refreshers.add { modeIds[number(SettingsProvider.KEY_BLUR_MODE)]?.let { radioGroup.check(it) } }
         add(modes,radioGroup)
         val modeCard=card(modes);gate(modeCard,::blur);add(body,modeCard,bottom=12)
-        val animationBlur=card(switchRow(getString(R.string.ui_static_animation_blur),SettingsProvider.KEY_STATIC_ANIMATION_BLUR,
-            getString(R.string.ui_static_animation_blur_hint)))
+        val animationBlur = card(staticAnimationBlurRow())
         gate(animationBlur,::blur)
         add(body,animationBlur,bottom=12)
         val swipe=card(slider(getString(R.string.ui_swipe_blur_fps),SettingsProvider.KEY_SWIPE_FPS,1,120," FPS",
@@ -1813,7 +2146,7 @@ class MainActivity : AppCompatActivity() {
         val options = listOf(SettingsProvider.BLUR_MODE_LIVE to getString(R.string.ui_live_blur),
             SettingsProvider.BLUR_MODE_WALLPAPER to getString(R.string.ui_static_blur))
         val selected = text("", 14f, muted = true)
-        val description = text("", 13f, muted = true).apply { setPadding(dp(16), 0, dp(16), dp(8)) }
+        val description = text("",13f,muted=true).apply {setPaddingRelative(dp(16),0,dp(16),dp(16))}
         fun updateMode() {
             val live = number(SettingsProvider.KEY_BLUR_MODE) == SettingsProvider.BLUR_MODE_LIVE
             selected.text = options.firstOrNull { it.first == number(SettingsProvider.KEY_BLUR_MODE) }?.second ?: options.first().second
@@ -1824,16 +2157,18 @@ class MainActivity : AppCompatActivity() {
         val modes = column()
         add(modes, couiValueRow(getString(R.string.ui_blur_mode), selected, dropdown = true) { anchor ->
             couiPopup(anchor, options, number(SettingsProvider.KEY_BLUR_MODE)) { mode ->
-                save(SettingsProvider.KEY_BLUR_MODE, mode)
-                updateMode()
+                if(mode!=number(SettingsProvider.KEY_BLUR_MODE)){
+                    settingsBody?.let {layoutTransition(it)}
+                    save(SettingsProvider.KEY_BLUR_MODE,mode)
+                    updateMode()
+                }
             }
         })
         add(modes, description)
-        val modeCard = card(modes, contentInset = 8)
+        val modeCard = card(modes)
         gate(modeCard, ::blur)
         add(body, modeCard, bottom = 12)
-        val animation = card(switchRow(getString(R.string.ui_static_animation_blur), SettingsProvider.KEY_STATIC_ANIMATION_BLUR,
-            getString(R.string.ui_static_animation_blur_hint)), contentInset = 8)
+        val animation = card(staticAnimationBlurRow())
         gate(animation, ::blur)
         add(body, animation, bottom = 16)
 
@@ -1854,7 +2189,7 @@ class MainActivity : AppCompatActivity() {
         divider(behavior)
         add(behavior, switchRow(getString(R.string.ui_energy_saving), SettingsProvider.KEY_IDLE_PAUSE,
             getString(R.string.ui_energy_saving_description)))
-        val behaviorCard = card(behavior, contentInset = 8)
+        val behaviorCard = card(behavior)
         gate(behaviorCard, live)
         add(body, behaviorCard)
     }
@@ -1870,44 +2205,69 @@ class MainActivity : AppCompatActivity() {
         gate(section, enabled)
         add(body, section, bottom = 12)
     }
+    private fun staticAnimationBlurRow(): LinearLayout {
+        val subtitle = android.text.SpannableStringBuilder(getText(R.string.ui_static_animation_blur_hint))
+        subtitle.append('\n').append(getText(R.string.ui_static_animation_blur_warning),
+            android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, R.color.coui_destructive)),
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return switchRow(getString(R.string.ui_static_animation_blur), SettingsProvider.KEY_STATIC_ANIMATION_BLUR, subtitle)
+    }
+
     private fun buildAnimationSettings(body:LinearLayout) {
         val enabled=SettingsProvider.KEY_APP_WINDOW_TILT
+        val maintenance=column()
+        add(maintenance,text(getString(R.string.ui_app_animation_support_ended),14f).apply {
+            setTextColor(ContextCompat.getColor(context, R.color.coui_destructive))
+            setPaddingRelative(dp(16),dp(12),dp(16),dp(6))
+        })
+        add(maintenance,couiValueRow(getString(R.string.ui_app_animation_pull_request)) {
+            openCredit("https://github.com/immorgue/CherryPick-Icons/pulls")
+        })
+        add(body,card(maintenance),bottom=12)
         add(body,card(switchRow(getString(R.string.ui_app_window_tilt),enabled,
             getString(R.string.ui_app_animation_hint))),bottom=12)
-        add(body,text(getString(R.string.ui_app_animation_coloros16_untested),13f,true)
-            .apply {setPaddingRelative(dp(20),0,dp(20),0)},bottom=12)
         val effects=column()
         add(effects,switchRow(getString(R.string.ui_app_genie),SettingsProvider.KEY_APP_GENIE))
-        add(effects,slider(getString(R.string.ui_app_genie_strength),SettingsProvider.KEY_APP_GENIE_STRENGTH,0,200,"%")
-            .also { gate(it){master() && bool(enabled) && bool(SettingsProvider.KEY_APP_GENIE)} })
+        val genieStrength=column()
+        if(useCoui)flatSlider(genieStrength,R.string.ui_app_genie_strength,SettingsProvider.KEY_APP_GENIE_STRENGTH,maximum=200)
+        else add(genieStrength,slider(getString(R.string.ui_app_genie_strength),SettingsProvider.KEY_APP_GENIE_STRENGTH,0,200,"%"))
+        gate(genieStrength){master() && bool(enabled) && bool(SettingsProvider.KEY_APP_GENIE)}
+        add(effects,genieStrength)
         divider(effects)
         add(effects,switchRow(getString(R.string.ui_app_droplet),SettingsProvider.KEY_APP_DROPLET))
         if (useCoui) divider(effects)
         add(effects,switchRow(getString(R.string.ui_app_gesture_bounce),SettingsProvider.KEY_APP_GESTURE_BOUNCE))
-        val effectCard=card(effects)
-        gate(effectCard){master() && bool(enabled)}
-        add(body,effectCard,bottom=12)
-
         val timing=column()
         for((label,key,unit) in listOf(
             Triple(R.string.ui_app_open_response,SettingsProvider.KEY_APP_OPEN_RESPONSE," ms"),
             Triple(R.string.ui_app_close_speed,SettingsProvider.KEY_APP_CLOSE_SPEED,"%"),
             Triple(R.string.ui_app_animation_slowdown,SettingsProvider.KEY_APP_ANIMATION_SLOWDOWN,"%")
         )){
-            if (useCoui && timing.childCount > 0) divider(timing)
             val range=SettingsProvider.APP_ANIMATION_RANGES.getValue(key)
-            add(timing,slider(getString(label),key,range.first,range.last,unit))
+            if(useCoui)flatSlider(timing,label,key,minimum=range.first,maximum=range.last,suffix=unit)
+            else add(timing,slider(getString(label),key,range.first,range.last,unit))
         }
         add(timing,text(getString(R.string.ui_app_animation_timing_hint),12f,true)
             .apply { setPadding(dp(20),0,dp(20),dp(16)) })
-        val timingCard=card(timing)
-        gate(timingCard){master() && bool(enabled)}
-        add(body,timingCard,bottom=12)
+        gate(effects){master() && bool(enabled)}
+        gate(timing){master() && bool(enabled)}
+        if(useCoui){
+            addSettingsDisclosure(body,R.string.ui_app_animation_effects,effects)
+            addSettingsDisclosure(body,R.string.ui_app_animation_timing,timing)
+        }else{
+            add(body,card(effects),bottom=12)
+            add(body,card(timing),bottom=12)
+        }
         add(body,actionButton().apply {
             text=getString(R.string.ui_reset_defaults)
             isAllCaps=false
             setOnClickListener {haptic(it);confirmReset(enabled)}
         },bottom=24)
+    }
+
+    private fun openCredit(url:String){
+        try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) }
+        catch(_:ActivityNotFoundException){presetToast(R.string.ui_link_error)}
     }
 
     private fun desktopPositionEditor(body:LinearLayout) {
@@ -1926,7 +2286,7 @@ class MainActivity : AppCompatActivity() {
         add(controls,label,top=12,bottom=4)
         val value=text("",14f,true)
         add(controls,value)
-        val slider=CouiSlider(this, primary, color(M.attr.colorSurfaceContainerHigh)).apply {
+        val slider=CouiSlider(this).apply {
             valueFrom=-120f;valueTo=120f;stepSize=1f;startFromMiddle=true
         }
         add(controls,slider)
@@ -2078,7 +2438,7 @@ class MainActivity : AppCompatActivity() {
                 value.text=formatted(next)
                 preview.setLogoPlacement(placement)
             }
-            val slider=CouiSlider(this,primary,color(M.attr.colorSurfaceContainerHigh)).apply {
+            val slider=CouiSlider(this).apply {
                 valueFrom=range.first.toFloat()
                 valueTo=range.last.toFloat()
                 stepSize=1f
@@ -2123,136 +2483,250 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val desktopSizeControls=listOf(
+        Triple(R.string.ui_desktop_icon_size,DesktopSizing.ICON_SCALE,R.string.ui_desktop_icon_size_hint),
+        Triple(R.string.ui_desktop_widget_gaps,DesktopSizing.WIDGET_GAPS,R.string.ui_desktop_widget_gaps_hint),
+        Triple(R.string.ui_desktop_bottom_bias,DesktopSizing.BOTTOM_BIAS,R.string.ui_desktop_bottom_bias_hint))
+
     private fun desktopDesignerSection(body:LinearLayout) {
-        if (useCoui) add(body, card(couiSwitchRow(getString(R.string.ui_desktop_title),
-            ModuleFeatures.LAYOUT, null, false, null), contentInset = 8), bottom = 12)
-        val apps=column()
-        moduleRow(apps,R.drawable.ic_nav_module,R.string.ui_desktop_app_icons,R.string.ui_desktop_app_icons_hint,SettingsScreen.APP_ICONS)
-        add(body,card(apps),bottom=12)
+        if(useCoui){
+            buildCouiDesktopDesigner(body)
+            return
+        }
         desktopPositionEditor(body)
         val content=column().apply {setPadding(dp(16),dp(16),dp(16),dp(8))}
         add(content,text(getString(R.string.ui_desktop_sizing),18f,bold=true),bottom=8)
         val sizing=column()
-        val sizes=listOf(
-            Triple(R.string.ui_desktop_icon_size,DesktopSizing.ICON_SCALE,R.string.ui_desktop_icon_size_hint),
-            Triple(R.string.ui_desktop_widget_gaps,DesktopSizing.WIDGET_GAPS,R.string.ui_desktop_widget_gaps_hint),
-            Triple(R.string.ui_desktop_bottom_bias,DesktopSizing.BOTTOM_BIAS,R.string.ui_desktop_bottom_bias_hint))
-        for((label,key,hint) in sizes) {
+        for((label,key,hint) in desktopSizeControls) {
             val range=DesktopSizing.ranges.getValue(key)
             add(sizing,slider(getString(label),key,range.first,range.last,"%",getString(hint)))
         }
         add(sizing,text(getString(R.string.ui_desktop_sizing_restart),13f,true),top=8,bottom=12)
         add(sizing,actionButton().apply {
             text=getString(R.string.ui_reset_defaults);isAllCaps=false;minHeight=dp(48)
-            setOnClickListener {haptic(it);resetToDefaults(sizes.map {size -> size.second})}
+            setOnClickListener {haptic(it);resetToDefaults(desktopSizeControls.map {size -> size.second})}
         },bottom=12)
         add(content,sizing)
-        add(content,actionButton().apply {
-            text=getString(R.string.ui_desktop_open);isAllCaps=false;minHeight=dp(48)
-            setOnClickListener {
-                haptic(it)
-                try {
-                    check(isModuleActive())
-                    check(contentResolver.call(SettingsProvider.CONTENT_URI,SettingsProvider.METHOD_OPEN_DESKTOP,null,null)?.getBoolean("pending")==true)
-                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }catch(_:Exception){Toast.makeText(this@MainActivity,R.string.ui_desktop_unavailable,Toast.LENGTH_LONG).show()}
-            }
-        },bottom=8)
         add(body,card(content),top=24)
     }
 
-    private fun settingsTransferSection(body: LinearLayout) {
-        if (useCoui) groupHeading(body, R.string.ui_presets, top = 16)
-        val content = column().apply { setPadding(dp(20), dp(20), dp(20), dp(12)) }
-        if (!useCoui) add(content, text(getString(R.string.ui_presets), 19f, bold = true))
-        add(content, text(getString(R.string.ui_presets_hint), 14f, true), top = 8, bottom = 12)
-        for ((label, action) in listOf<Pair<Int, () -> Unit>>(
-            R.string.ui_export_settings to { shareSettings() },
-            R.string.ui_import_settings to ::choosePreset
-        )) {
-            add(content, actionButton().apply {
-                text = getString(label); isAllCaps = false; minHeight = dp(48)
-                setOnClickListener {
-                    haptic(it)
-                    try { action() } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, R.string.ui_file_picker_error, Toast.LENGTH_LONG).show()
-                    }
-                }
-            }, bottom = 8)
+    private fun buildCouiDesktopDesigner(body:LinearLayout){
+        add(body,card(switchRow(getString(R.string.ui_desktop_title),ModuleFeatures.LAYOUT)),bottom=12)
+
+        val elements=listOf(
+            DesktopSizing.GRID_Y to R.string.ui_desktop_grid_y,
+            DesktopSizing.INDICATOR_Y to R.string.ui_desktop_indicator_y,
+            DesktopSizing.DOCK_Y to R.string.ui_desktop_dock_y)
+        val keys=elements.map {it.first}
+        val preview=DesktopPositionPreview(this, coui=true)
+        fun syncPreview(){
+            preview.positions=keys.associateWith(::number)
+            preview.cellWidthPercent=number(DesktopSizing.CELL_WIDTH)
+            preview.cellHeightPercent=number(DesktopSizing.CELL_HEIGHT)
         }
-        add(body, card(content), top = if (useCoui) 0 else 24)
+        syncPreview()
+        refreshers.add(::syncPreview)
+        val positions=column()
+        positions.addView(preview,LinearLayout.LayoutParams(-1,dp(182)))
+        val sliders=elements.map { (key,label) ->
+            desktopAdjustment(label,key," dp") { n -> preview.positions=preview.positions+(key to n) }
+        }
+        fun select(index:Int){
+            if(preview.selected!=null && preview.selected!=keys[index])layoutTransition(positions,210)
+            preview.selected=keys[index]
+            sliders.forEachIndexed {i,view -> view.visibility=if(i==index)View.VISIBLE else View.GONE}
+        }
+        val tabs=FloatingNavigationPill(this,listOf(getString(R.string.ui_desktop_grid_choice),
+            getString(R.string.ui_desktop_pages_choice),getString(R.string.ui_desktop_dock_y)),null,true,
+            compactHeight=32,refract=false,trackTint=color(M.attr.colorSurfaceContainerHigh),selectionTint=color(M.attr.colorOutlineVariant),
+            choose=::select)
+        positions.addView(tabs,LinearLayout.LayoutParams(-1,dp(40)).apply {marginStart=dp(16);marginEnd=dp(16)})
+        sliders.forEach { add(positions,it,top=4) }
+        add(positions,text(getString(R.string.ui_desktop_offset_hint),12f,muted=true).apply {
+            setPaddingRelative(dp(16),0,dp(16),dp(12))
+        })
+        preview.onSelect={key ->
+            val index=keys.indexOf(key)
+            if(index>=0){haptic(preview);tabs.select(index);select(index)}
+        }
+        select(0)
+        addSettingsDisclosure(body,R.string.ui_desktop_positions,positions)
+
+        val cells=column()
+        add(cells,desktopAdjustment(R.string.ui_desktop_cell_width,DesktopSizing.CELL_WIDTH,"%") {
+            preview.cellWidthPercent=it
+        })
+        divider(cells)
+        add(cells,desktopAdjustment(R.string.ui_desktop_cell_height,DesktopSizing.CELL_HEIGHT,"%") {
+            preview.cellHeightPercent=it
+        })
+        addSettingsDisclosure(body,R.string.ui_desktop_grid_cells,cells)
+
+        val sizes=column()
+        for((label,key,hint) in desktopSizeControls){
+            if(sizes.childCount>0)divider(sizes)
+            add(sizes,desktopAdjustment(label,key,"%",hint=hint))
+        }
+        add(sizes,text(getString(R.string.ui_desktop_sizing_restart),12f,muted=true).apply {
+            setPaddingRelative(dp(16),dp(6),dp(16),0)
+        })
+        add(sizes,text(getString(R.string.ui_reset_defaults),14f).apply {
+            setPaddingRelative(dp(16),0,dp(16),0)
+            minimumHeight=dp(44)
+            gravity=Gravity.CENTER_VERTICAL
+            setTextColor(primary)
+            isFocusable=true
+            rowRipple(this)
+            setOnClickListener {haptic(it);resetToDefaults(desktopSizeControls.map {size -> size.second})}
+        })
+        addSettingsDisclosure(body,R.string.ui_desktop_sizing,sizes)
     }
 
-    private fun shareSettings(){
-        executor.execute {
-            try {
-                val file=java.io.File(cacheDir,"diagnostics/CherryPick_settings.json")
-                file.parentFile?.mkdirs();file.writeText(SettingsTransfer.export(prefs),Charsets.UTF_8)
-                val uri=androidx.core.content.FileProvider.getUriForFile(this,"$packageName.logs",file)
-                val intent=Intent(Intent.ACTION_SEND).apply {
-                    type="application/json";putExtra(Intent.EXTRA_STREAM,uri)
-                    clipData=ClipData.newRawUri("CherryPick settings",uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                runOnUiThread {if(!isDestroyed)startActivity(Intent.createChooser(intent,getString(R.string.ui_export_settings)))}
-            }catch(e:Exception){runOnUiThread {Toast.makeText(this,getString(R.string.ui_settings_transfer_error,e.message ?: ""),Toast.LENGTH_LONG).show()}}
-        }
-    }
-    private fun choosePreset() {
-        val request = Intent(Intent.ACTION_GET_CONTENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
-        }
-        importSettings.launch(Intent.createChooser(request, getString(R.string.ui_import_settings)))
+    private fun desktopAdjustment(label:Int,key:String,unit:String,hint:Int?=null,onPreview:((Int)->Unit)?=null):View {
+        val range=DesktopSizing.ranges.getValue(key)
+        val binding=FlatSliderBinding(
+            read={number(key)},default=SettingsDefaults.integer(key),
+            commit={value -> save(key,value);refreshControls()},
+            format={value -> "${if(range.first<0 && value>0)"+" else ""}$value$unit"})
+        return slider(getString(label),key,range.first,range.last,unit,hint?.let(::getString),
+            onPreview=onPreview,flat=binding,centered=range.first<0)
     }
 
-    private fun importPreset(uri: Uri) {
+    private fun saveAppearancePreset(name:String){
+        if(savingAppearance)return
+        savingAppearance=true
+        val snapshot=prefs.all
+        val wallpaper=previewWallpaper.takeIf {previewWallpaperLoaded && !previewWallpaperLoading}
+        val icons=previewGlyphs
+        val width=320
+        val display=resources.displayMetrics
+        val height=(width*display.heightPixels.toFloat()/display.widthPixels).roundToInt().coerceIn(540,850)
         executor.execute {
-            try {
-                val values = contentResolver.openInputStream(uri)?.use(SettingsTransfer::read)
-                    ?: error("Cannot open preset")
-                SettingsTransfer.apply(prefs, values)
-                WallpaperProfiles.saveCurrent(this,prefs)
-                contentResolver.notifyChange(SettingsProvider.CONTENT_URI, null)
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
-                        showPage(false)
-                        Toast.makeText(this, R.string.ui_settings_imported, Toast.LENGTH_LONG).show()
+            val image=wallpaper ?: runCatching { PreviewWallpaper.read(this) }.getOrNull()
+            val samples=icons.ifEmpty {runCatching {AppearanceIcons.system(this)}.getOrDefault(emptyList())}
+            runOnUiThread {
+                if(isDestroyed)return@runOnUiThread
+                val preview=ModuleAppearancePreview(this,prefs,executor,"preset_desktop",frozenSettings=snapshot)
+                preview.setCornerRadius(0f)
+                preview.setSource(image,samples.ifEmpty {listOf(appPreviewIcon)})
+                runCatching {
+                    preview.capturePreset(width,height) { bitmap ->
+                        if(isDestroyed){bitmap.recycle();return@capturePreset}
+                        runPresetOperation(onComplete={savingAppearance=false}) {
+                            try { appearancePresets.save(name,SettingsTransfer.export(snapshot),bitmap) }
+                            finally { bitmap.recycle() }
+                            runOnUiThread { if(!isDestroyed)refreshAppearancePresets() }
+                            presetToast(R.string.ui_preset_saved)
+                        }
                     }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) Toast.makeText(this, getString(R.string.ui_settings_transfer_error, e.message ?: ""), Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    savingAppearance=false
+                    showPresetError(it)
                 }
             }
         }
+    }
+
+    private fun confirmAppearancePreset(preset:AppearancePresets.Entry){
+        MaterialAlertDialogBuilder(this).setTitle(preset.name)
+            .setMessage(R.string.ui_apply_preset_confirmation)
+            .setNegativeButton(R.string.ui_cancel,null)
+            .setPositiveButton(R.string.ui_apply_preset){_,_ ->
+                runPresetOperation {
+                    SettingsTransfer.apply(prefs,appearancePresets.settings(preset.id))
+                    WallpaperProfiles.saveCurrent(this,prefs)
+                    contentResolver.notifyChange(SettingsProvider.CONTENT_URI,null)
+                    runOnUiThread { if(!isDestroyed)refreshControls() }
+                    presetToast(R.string.ui_preset_applied)
+                }
+            }.show()
+    }
+
+    private fun choosePreset(){
+        val request=Intent(Intent.ACTION_GET_CONTENT).apply {
+            type="*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/zip","application/x-zip-compressed","application/json","text/plain","application/octet-stream"))
+        }
+        try {importSettings.launch(request)}
+        catch(_:ActivityNotFoundException){presetToast(R.string.ui_file_picker_error)}
+    }
+
+    private fun importPreset(uri:Uri)=runPresetOperation {
+        val name=runCatching {
+            contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                if(it.moveToFirst())it.getString(0).substringBeforeLast('.')else null
+            }
+        }.getOrNull()?.takeIf {it.isNotBlank()} ?: formatPresetDate(System.currentTimeMillis())
+        requireNotNull(contentResolver.openInputStream(uri)).use {appearancePresets.import(it,name)}
+        runOnUiThread {
+            if(!isDestroyed){
+                if(appearanceList==null)navigate(SettingsScreen.PERSONALIZATION)else refreshAppearancePresets()
+            }
+        }
+        presetToast(R.string.ui_settings_imported)
+    }
+
+    private fun runPresetOperation(onComplete:()->Unit={},operation:()->Unit){
+        executor.execute {
+            runCatching(operation).onFailure {error ->
+                runOnUiThread { if(!isDestroyed)showPresetError(error) }
+            }
+            runOnUiThread { if(!isDestroyed)onComplete() }
+        }
+    }
+
+    private fun showPresetError(error:Throwable){
+        GlassLogger.e("Presets","Preset operation failed",error)
+        Toast.makeText(this,getString(R.string.ui_settings_transfer_error,error.message.orEmpty()),Toast.LENGTH_LONG).show()
+    }
+
+    private fun presetToast(message:Int){
+        runOnUiThread { if(!isDestroyed)Toast.makeText(this,message,Toast.LENGTH_SHORT).show() }
     }
 
     private fun folderSection(body:LinearLayout){
         val automatic=number(AutoIconStyle.ENGINE)==1
+        val enabled=SettingsProvider.KEY_FOLDER_BLUR_ENABLED
         fun allowed()=if(automatic)master() else blur()
-        section(body,getString(R.string.ui_folders),"",SettingsProvider.KEY_FOLDER_BLUR_ENABLED,folderExpanded,
-            {folderExpanded=it},::allowed,{allowed() && bool(SettingsProvider.KEY_FOLDER_BLUR_ENABLED)}) {content ->
-            if(automatic){
-                val choices=listOf(
-                    false to ModeChoiceCard(this,getString(R.string.ui_auto_folder_clear),getString(R.string.ui_dock_auto_appearance_hint)),
-                    true to ModeChoiceCard(this,getString(R.string.ui_auto_folder_tinted),getString(R.string.ui_auto_folder_tinted_hint))
-                )
-                fun update(){choices.forEach { (value,card) -> card.chosen=bool(SettingsProvider.KEY_AUTO_FOLDER_TINT)==value }}
-                for((value,card) in choices){
-                    card.setOnClickListener { haptic(it);save(SettingsProvider.KEY_AUTO_FOLDER_TINT,value);update() }
-                    add(content,card,bottom=8)
-                }
-                update()
-                refreshers.add(::update)
-            }else{
-                ownGlassControls(content,FolderSettingsKeys,getString(R.string.ui_folder_mode_hint),true,::folderOwn)
-            }
+        fun folderEnabled()=allowed() && bool(enabled)
+        fun controls(content:LinearLayout){
+            ownGlassControls(content,FolderSettingsKeys,getString(R.string.ui_folder_mode_hint),true,
+                {folderEnabled() && bool(FolderSettingsKeys.OWN)},automaticFolder=automatic)
         }
+        if(useCoui){
+            val toggle=switchRow(getString(R.string.ui_folders),enabled)
+            gate(toggle,::allowed)
+            add(body,card(toggle),bottom=12)
+            val details=column()
+            controls(details)
+            gate(details,::folderEnabled)
+            add(body,details)
+            return
+        }
+        section(body,getString(R.string.ui_folders),"",enabled,folderExpanded,
+            {folderExpanded=it},::allowed,::folderEnabled,::controls)
     }
 
     private fun dockSection(body:LinearLayout){
+        if(useCoui){
+            val enabled=SettingsProvider.KEY_DOCK_ENABLED
+            val toggle=switchRow(getString(R.string.ui_dock),enabled)
+            gate(toggle,::master)
+            add(body,card(toggle),bottom=12)
+            val appearance=column()
+            ownGlassControls(appearance,DockSettingsKeys,null,false,::dockOwn)
+            gate(appearance){master() && bool(enabled)}
+            add(body,appearance)
+            val size=column()
+            add(size,switchRow(getString(R.string.ui_dock_auto_length),SettingsProvider.KEY_DOCK_AUTO_LENGTH))
+            flatSlider(size,R.string.ui_dock_side_padding,SettingsProvider.KEY_DOCK_SIDE_PADDING,maximum=SettingsProvider.DOCK_PADDING_MAX)
+            flatSlider(size,R.string.ui_dock_vertical_padding,SettingsProvider.KEY_DOCK_VERTICAL_PADDING,maximum=SettingsProvider.DOCK_PADDING_MAX)
+            flatSlider(size,R.string.ui_dock_radius,SettingsProvider.KEY_DOCK_RADIUS,hint=R.string.ui_dock_radius_hint)
+            gate(size){master() && bool(enabled)}
+            addSettingsDisclosure(body,R.string.ui_dock_size,size)
+            return
+        }
         section(body,getString(R.string.ui_dock),"",SettingsProvider.KEY_DOCK_ENABLED,dockExpanded,
             {dockExpanded=it},::master,{master() && bool(SettingsProvider.KEY_DOCK_ENABLED)}) {content ->
             add(content,switchRow(getString(R.string.ui_dock_auto_length),SettingsProvider.KEY_DOCK_AUTO_LENGTH))
@@ -2296,57 +2770,75 @@ class MainActivity : AppCompatActivity() {
      * glass. On: its own style, blur and tone groups, laid out like the icon ones.
      */
     private fun ownGlassControls(content:LinearLayout,scope:ScopedSettingsKeys,hint:String?,status:Boolean,
-        allowed:()->Boolean,top:Int=0) {
-        add(content,text(getString(if(scope===DockSettingsKeys)R.string.ui_dock_appearance else R.string.ui_folder_appearance),16f,bold=true),top=top,bottom=10)
-        val automatic=if(scope===DockSettingsKeys)
-            ModeChoiceCard(this,getString(R.string.ui_auto_icons_auto),getString(R.string.ui_dock_auto_appearance_hint)) else null
+        allowed:()->Boolean,top:Int=0,automaticFolder:Boolean=false) {
+        val isDock=scope===DockSettingsKeys
+        val title=if(isDock)R.string.ui_dock_appearance else R.string.ui_folder_appearance
         val transparentKey = SettingsProvider.KEY_CUSTOM_FOLDER_TRANSPARENT
-        val transparent = if (scope === FolderSettingsKeys) ModeChoiceCard(this,
-            getString(R.string.ui_auto_folder_clear), getString(R.string.ui_custom_folder_transparent_hint)) else null
-        val inherited=ModeChoiceCard(this,getString(R.string.ui_style_inherit),getString(R.string.ui_style_inherit_hint))
-        val own=ModeChoiceCard(this,getString(R.string.ui_style_separate),getString(if(scope===DockSettingsKeys)R.string.ui_dock_separate_hint else R.string.ui_folder_separate_hint))
-        fun chooseOwn(separate:Boolean) {
-            save(scope.own,separate) {
-                if(automatic!=null)putBoolean(SettingsProvider.KEY_DOCK_AUTO_APPEARANCE,false)
-                if(transparent!=null)putBoolean(transparentKey,false)
+        val options=listOf(
+            (if(isDock)R.string.ui_auto_icons_auto else R.string.ui_auto_folder_clear) to
+                (if(isDock)R.string.ui_dock_auto_appearance_hint else R.string.ui_custom_folder_transparent_hint),
+            if(automaticFolder)R.string.ui_auto_folder_tinted to R.string.ui_auto_folder_tinted_hint
+                else R.string.ui_style_inherit to R.string.ui_style_inherit_hint,
+            R.string.ui_style_separate to (if(isDock)R.string.ui_dock_separate_hint else R.string.ui_folder_separate_hint))
+        fun current()=when {
+            automaticFolder -> FolderSettingsKeys.automaticMode(bool(scope.own),bool(SettingsProvider.KEY_AUTO_FOLDER_TINT))
+            bool(if(isDock)SettingsProvider.KEY_DOCK_AUTO_APPEARANCE else transparentKey) -> 0
+            bool(scope.own) -> 2
+            else -> 1
+        }
+        fun choose(mode:Int){
+            if(mode==current())return
+            val appearance=if(isDock)SettingsProvider.KEY_DOCK_AUTO_APPEARANCE else transparentKey
+            if(automaticFolder)save(scope.own,mode==FolderSettingsKeys.CUSTOM) {
+                if(mode!=FolderSettingsKeys.CUSTOM)putBoolean(SettingsProvider.KEY_AUTO_FOLDER_TINT,mode==FolderSettingsKeys.MATCH_ICONS)
+            }
+            else if(mode==0)save(appearance,true)
+            else save(scope.own,mode==2) {
+                putBoolean(appearance,false)
+            }
+            refreshControls()
+        }
+        if(useCoui){
+            val panel=column()
+            val entry=labeledChoiceRow(title,options.mapIndexed {index,option -> index to option.first},::current,::choose)
+            add(panel,entry)
+            val description=text("",13f,muted=true).apply {setPaddingRelative(dp(16),0,dp(16),dp(16))}
+            fun update(){description.setText(options[current()].second)}
+            update()
+            refreshers.add(::update)
+            add(panel,description)
+            gate(panel,::master)
+            add(content,card(panel),top=top,bottom=12)
+        }else{
+            add(content,text(getString(title),16f,bold=true),top=top,bottom=10)
+            options.forEachIndexed {index,(label,description) ->
+                val option=ModeChoiceCard(this,getString(label),getString(description))
+                fun update(){option.chosen=index==current()}
+                update()
+                refreshers.add(::update)
+                option.setOnClickListener {haptic(it);choose(index)}
+                gate(option,::master)
+                add(content,option,bottom=if(index==options.lastIndex)12 else 8)
             }
         }
-        automatic?.let { card ->
-            card.setOnClickListener {
-                haptic(it);save(SettingsProvider.KEY_DOCK_AUTO_APPEARANCE,true);refreshControls()
-            }
-            gate(card){master()}
-            add(content,card,bottom=8)
-        }
-        transparent?.let { card ->
-            card.setOnClickListener {
-                haptic(it)
-                save(transparentKey,true)
-                refreshControls()
-            }
-            gate(card,::master)
-            add(content,card,bottom=8)
-        }
-        inherited.setOnClickListener {haptic(it);chooseOwn(false)}
-        own.setOnClickListener {haptic(it);chooseOwn(true)}
-        gate(inherited){master()};gate(own){master()}
-        add(content,inherited,bottom=8);add(content,own,bottom=12)
         val controls=column()
-        fun selection(){
-            val auto=automatic!=null && bool(SettingsProvider.KEY_DOCK_AUTO_APPEARANCE)
-            val clear=transparent!=null && bool(transparentKey)
-            val separate=!auto && !clear && bool(scope.own)
-            automatic?.chosen=auto
-            transparent?.chosen=clear
-            inherited.chosen=!auto && !clear && !separate
-            own.chosen=separate
-            controls.visibility=if(separate)View.VISIBLE else View.GONE
-        }
+        fun selection(){controls.visibility=if(current()==2)View.VISIBLE else View.GONE}
         selection();refreshers.add {selection()}
         gate(controls,allowed)
         if(!status)space(controls,8)
         scopedStyleSelector(controls,scope,allowed)
-        effectGroup(controls,getString(R.string.ui_blur),scope.key(SettingsProvider.KEY_BLUR_RADIUS_ENABLED),
+        val standard=column()
+        val winter=column()
+        if(android.os.Build.VERSION.SDK_INT>=33)addChristmasSettings(winter,allowed)
+        fun syncMaterial(){
+            val isWinter=android.os.Build.VERSION.SDK_INT>=33 &&
+                number(scope.key(SettingsProvider.KEY_BLUR_STYLE))==SettingsProvider.BLUR_STYLE_CHRISTMAS
+            winter.visibility=if(isWinter)View.VISIBLE else View.GONE
+        }
+        refreshers.add(::syncMaterial)
+        syncMaterial()
+        add(controls,winter)
+        effectGroup(standard,getString(R.string.ui_blur),scope.key(SettingsProvider.KEY_BLUR_RADIUS_ENABLED),
             getString(R.string.ui_blur_radius),scope.key(SettingsProvider.KEY_BLUR_RADIUS),max=50,allowed=allowed,suffix="") {details ->
             if(bool(SettingsProvider.KEY_DEVELOPER_MODE))add(details,slider(getString(R.string.ui_blur_quality),scope.key(SettingsProvider.KEY_BLUR_QUALITY),0,100,"%"))
         }
@@ -2362,20 +2854,24 @@ class MainActivity : AppCompatActivity() {
             add(details,slider(getString(label),scope.key(key),0,if(key==SettingsProvider.KEY_BLUR_SATURATION || key==SettingsProvider.KEY_BLUR_VIBRANCY)200 else 100,"%",
                 if(key==SettingsProvider.KEY_BLUR_SATURATION && status)getString(R.string.ui_blur_saturation_hint)else null))
         }
-        add(tone,details);add(controls,card(tone,true),top=8,bottom=4)
+        add(tone,details);add(standard,card(tone,true),top=8,bottom=4)
+        add(controls,standard)
         add(content,controls)
     }
 
     private fun styleCards(parent:LinearLayout,key:String,scoped:Boolean,allowed:()->Boolean) {
-        val labels=listOf(R.string.ui_mode_frosted,R.string.ui_mode_liquid,R.string.ui_mode_color,R.string.ui_mode_kyant)
-        val hints=listOf(R.string.ui_mode_frosted_hint,R.string.ui_mode_liquid_hint,R.string.ui_mode_color_hint,R.string.ui_mode_kyant_hint)
+        val labels=listOf(R.string.ui_mode_frosted,R.string.ui_mode_liquid,R.string.ui_mode_color,R.string.ui_mode_kyant,R.string.ui_mode_christmas)
+        val hints=listOf(R.string.ui_mode_frosted_hint,R.string.ui_mode_liquid_hint,R.string.ui_mode_color_hint,R.string.ui_mode_kyant_hint,R.string.ui_mode_christmas_hint)
         val modes=listOf(SettingsProvider.BLUR_STYLE_FROSTED,
-            SettingsProvider.BLUR_STYLE_KYANT,SettingsProvider.BLUR_STYLE_COLOR).filterNot {scoped && it==SettingsProvider.BLUR_STYLE_COLOR}
+            SettingsProvider.BLUR_STYLE_KYANT,SettingsProvider.BLUR_STYLE_COLOR,SettingsProvider.BLUR_STYLE_CHRISTMAS)
+            .filter {(!scoped || it!=SettingsProvider.BLUR_STYLE_COLOR) &&
+                (android.os.Build.VERSION.SDK_INT>=33 || it !in setOf(SettingsProvider.BLUR_STYLE_KYANT,SettingsProvider.BLUR_STYLE_CHRISTMAS))}
         if (useCoui) {
-            val available = modes.filter {it != SettingsProvider.BLUR_STYLE_KYANT || android.os.Build.VERSION.SDK_INT >= 33}
             val value = text("", 14f, muted = true).apply { maxWidth = dp(142); gravity = Gravity.END }
             val line = couiValueRow(getString(R.string.ui_material_mode), value, dropdown = true) { anchor ->
-                couiPopup(anchor, available.map { it to getString(labels[it]) }, number(key)) { mode ->
+                couiPopup(anchor, modes.map { it to getString(labels[it]) }, number(key)) { mode ->
+                    if(mode==number(key))return@couiPopup
+                    settingsBody?.let {layoutTransition(it)}
                     if (!scoped) prefs.edit().putBoolean(SettingsProvider.KEY_BLUR_ENABLED, true).apply()
                     save(key, mode)
                     refreshControls()
@@ -2397,7 +2893,7 @@ class MainActivity : AppCompatActivity() {
             iconGravity=com.google.android.material.button.MaterialButton.ICON_GRAVITY_END
             setOnClickListener {anchor ->
                 PopupMenu(this@MainActivity,anchor).apply {
-                    modes.forEach {index ->if(index!=SettingsProvider.BLUR_STYLE_KYANT || android.os.Build.VERSION.SDK_INT>=33)menu.add(0,index,index,labels[index])}
+                    modes.forEach {index ->menu.add(0,index,index,labels[index])}
                     setOnMenuItemClickListener {item ->
                         if(!scoped)prefs.edit().putBoolean(SettingsProvider.KEY_BLUR_ENABLED,true).apply()
                         save(key,item.itemId);refreshControls();true
@@ -2426,258 +2922,17 @@ class MainActivity : AppCompatActivity() {
         gate(kyant){allowed() && kyantSelected()}
         add(parent,kyant,bottom=8)
     }
+    private val kyantSliderLabels=listOf(R.string.ui_liquid_width,R.string.ui_liquid_distortion,R.string.ui_kyant_highlight,
+        R.string.ui_kyant_dispersion,R.string.ui_kyant_vibrancy)
+
     private fun kyantSliders(parent:LinearLayout,key:(String)->String,onPreview:((Int)->Unit)?=null) {
-        val labels=listOf(R.string.ui_liquid_width,R.string.ui_liquid_distortion,R.string.ui_kyant_highlight,
-            R.string.ui_kyant_dispersion,R.string.ui_kyant_vibrancy)
-        for ((base,label) in kyantOpticsKeys.zip(labels)) {
+        for ((base,label) in kyantOpticsKeys.zip(kyantSliderLabels)) {
             add(parent,slider(getString(label),key(base),0,kyantMaximum(base),"%",onPreview=onPreview))
         }
     }
     private fun scopedStyleSelector(parent:LinearLayout,scope:ScopedSettingsKeys,allowed:()->Boolean) {
         styleCards(parent,scope.key(SettingsProvider.KEY_BLUR_STYLE),true,allowed)
         lensControls(parent,scope::key,allowed)
-    }
-    private fun blurStyleSelector(parent:LinearLayout) {
-        styleCards(parent,SettingsProvider.KEY_BLUR_STYLE,false,::master)
-        lensControls(parent,{it},::blur)
-    }
-
-    private data class ColorBandRow(val row: LinearLayout, val band: ColorBand, val value: TextView)
-
-    private fun coloringSection(parent: LinearLayout, inline: Boolean = false) {
-        fun activeKeys(): List<String> {
-            val selected=SettingsProvider.colorKeys(darkIcons())
-            return if(number(SettingsProvider.KEY_ICON_APPEARANCE)==0) selected.take(2)+SettingsProvider.KEY_CLEAR_BRIGHTNESS else selected
-        }
-        var keys = activeKeys()
-        val group = column()
-        val options = if(useCoui) column().apply {visibility=if(colorExpanded)View.VISIBLE else View.GONE} else group
-        val colorKey = SettingsProvider.KEY_COLOR_MODE
-        val choices = listOf(
-            0 to getString(if(useCoui)R.string.ui_color_system else if (inline) R.string.ui_coui_color_wallpaper else R.string.ui_system),
-            1 to getString(if(useCoui)R.string.ui_color_custom else R.string.ui_detailed)
-        )
-        val mode = if (useCoui) text("", 14f, muted = true).apply {
-            maxWidth = dp(148)
-            gravity = Gravity.END
-        } else com.google.android.material.button.MaterialButton(this).apply {
-            minimumWidth=0; minWidth=0; insetTop=0; insetBottom=0
-            cornerRadius=dp(12); textSize=13f; isAllCaps=false
-            setPadding(dp(14),0,dp(10),0)
-            setIconResource(R.drawable.ic_expand_more)
-            iconGravity=com.google.android.material.button.MaterialButton.ICON_GRAVITY_END
-            iconSize=dp(20); iconPadding=dp(6)
-        }
-        val details = column().apply {
-            setPadding(dp(if(useCoui)16 else 20), 0, dp(if(useCoui)16 else 20), dp(16))
-            visibility = if (number(colorKey) == 1) View.VISIBLE else View.GONE
-        }
-        var themePill: FloatingNavigationPill? = null
-        var shown = number(colorKey) == 1
-        fun updateMode() {
-            val detailed = number(colorKey) == 1
-            mode.text = choices[if (detailed) 1 else 0].second
-            mode.contentDescription = getString(R.string.ui_color_mode_accessibility, mode.text)
-            if (shown != detailed) { shown = detailed; reveal(details, detailed) }
-        }
-        fun select(value: Int) {
-            save(colorKey, value)
-            refreshControls()
-        }
-        if (useCoui) {
-            lateinit var header:LinearLayout
-            fun updateHeader(){
-                header.getChildAt(header.childCount-1).rotation=if(colorExpanded)180f else 0f
-                header.contentDescription=getString(R.string.ui_coui_color)+", "+getString(if(colorExpanded)R.string.ui_collapse else R.string.ui_expand)
-                header.stateDescription=getString(if(colorExpanded)R.string.ui_collapse else R.string.ui_expand)
-            }
-            header=couiValueRow(text(getString(R.string.ui_coui_color),16f,bold=true)) {
-                colorExpanded=!colorExpanded
-                val arrow=header.getChildAt(header.childCount-1)
-                arrow.animate().cancel()
-                arrow.animate().rotation(if(colorExpanded)180f else 0f).setDuration(180)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-                header.contentDescription=getString(R.string.ui_coui_color)+", "+getString(if(colorExpanded)R.string.ui_collapse else R.string.ui_expand)
-                header.stateDescription=getString(if(colorExpanded)R.string.ui_collapse else R.string.ui_expand)
-                reveal(options,colorExpanded)
-            }
-            val theme = FloatingNavigationPill(this,
-                listOf(getString(R.string.ui_icons_light), getString(R.string.ui_icons_dark)),
-                null, true, compactHeight = 40, refract = false,
-                trackTint = color(M.attr.colorSurfaceContainerHigh),
-                selectionTint = color(M.attr.colorOutlineVariant)
-            ) { index ->
-                save(SettingsProvider.KEY_ICON_COLOR_THEME, index + 1)
-                refreshControls()
-            }
-            theme.select(if (darkIcons()) 1 else 0, false)
-            themePill = theme
-            header.addView(theme, header.childCount - 1, LinearLayout.LayoutParams(dp(120), -2).apply { marginEnd = dp(8) })
-            updateHeader()
-            add(group,header)
-            add(group,options)
-            add(options,couiValueRow(getString(R.string.ui_color_palette),mode,dropdown=true) {anchor ->
-                couiPopup(anchor,choices,number(colorKey),::select)
-            })
-        }
-        else {
-            val header = row().apply { setPadding(dp(20), dp(16), dp(16), dp(16)); minimumHeight = dp(80) }
-            header.addView(text(getString(R.string.ui_coloring), 19f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-            header.addView(mode, LinearLayout.LayoutParams(-2, dp(48)))
-            add(group, header)
-            mode.setOnClickListener {
-                haptic(it)
-                androidx.appcompat.widget.PopupMenu(this, mode).apply {
-                    choices.forEach { (id, name) -> menu.add(0, id, id, name) }
-                    menu.setGroupCheckable(0, true, true)
-                    menu.findItem(number(colorKey).coerceIn(0, 1)).isChecked = true
-                    setOnMenuItemClickListener { item -> select(item.itemId); true }
-                    show()
-                }
-            }
-        }
-        add(options, details)
-        val previewRow=row()
-        val preview=FrameLayout(this)
-        val previewShape=GradientDrawable().apply { cornerRadius=dp(18).toFloat() }
-        preview.background=previewShape
-        val glyph=AppCompatImageView(this).apply { setImageResource(R.drawable.ic_check);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        preview.addView(glyph,FrameLayout.LayoutParams(dp(36),dp(36),Gravity.CENTER))
-        previewRow.addView(preview,LinearLayout.LayoutParams(dp(64),dp(64)))
-        val previewLabel=text("",13f,true).apply { setPadding(dp(16),0,dp(8),0) }
-        previewRow.addView(previewLabel,LinearLayout.LayoutParams(0,-2,1f))
-        previewRow.addView(actions(listOf(reset(SettingsProvider.KEY_COLOR_MODE))))
-        if(navigation.current!=SettingsScreen.ICON_STUDIO)add(details,previewRow,4,16)
-        val appearances:LinearLayout=if(useCoui)row().apply {minimumHeight=dp(48)} else com.google.android.material.button.MaterialButtonToggleGroup(this).apply {
-            isSingleSelection=true;isSelectionRequired=true
-        }
-        val tint=if(useCoui)CouiSwitch(this,controlAccent).apply {
-            contentDescription=getString(R.string.ui_color_tint)
-            isChecked=number(SettingsProvider.KEY_ICON_APPEARANCE)==1
-            appearances.addView(text(getString(R.string.ui_color_tint),15f),LinearLayout.LayoutParams(0,-2,1f))
-            appearances.addView(this)
-        } else null
-        val appearanceButtons=(if(useCoui)emptyList()else listOf(getString(R.string.ui_color_neutral),getString(R.string.ui_color_tinted))).map { label ->
-            com.google.android.material.button.MaterialButton(this,null,M.attr.materialButtonOutlinedStyle).apply {
-                id=View.generateViewId();text=label;isAllCaps=false;textSize=14f
-                cornerRadius=dp(if(useCoui)999 else 12);insetTop=0;insetBottom=0;minWidth=0;minimumWidth=0
-                if(useCoui){strokeWidth=0;isCheckable=true}
-                appearances.addView(this,LinearLayout.LayoutParams(0,dp(if(useCoui)40 else 48),1f))
-            }
-        }
-        if(appearances is com.google.android.material.button.MaterialButtonToggleGroup)
-            appearances.check(appearanceButtons[number(SettingsProvider.KEY_ICON_APPEARANCE).coerceIn(0,1)].id)
-        add(details,appearances,bottom=12)
-        var values=keys.map { number(it) }.toMutableList()
-        val backgroundBands=mutableListOf<ColorBandRow>()
-        val logoBands=mutableListOf<ColorBandRow>()
-        val clearBackdrop = column()
-        val glyphControls = column()
-        fun colorBandRow(container: LinearLayout, component: Int, title: Int,
-            change: (Int, Boolean) -> Unit): ColorBandRow {
-            val label = getString(title)
-            val line = row()
-            line.addView(text(label,if(useCoui)15f else 14f),LinearLayout.LayoutParams(0,-2,1f))
-            val value = text("",14f,muted=true)
-            line.addView(value)
-            val control = ColorBand(this,component,compact=useCoui).apply {
-                contentDescription=label
-                onChange=change
-            }
-            val block = column()
-            add(block,line,top=8)
-            add(block,control)
-            add(container,block)
-            return ColorBandRow(block,control,value)
-        }
-        fun updateBands(bands: List<ColorBandRow>, clear: Boolean, hue: Int, saturation: Int, brightness: Int) {
-            bands.forEachIndexed { index, (block, band, label) ->
-                block.visibility=if(clear && index<2)View.GONE else View.VISIBLE
-                band.monochrome=clear
-                band.setColor(hue,if(clear)0 else saturation,brightness)
-                label.text=when(index) { 0 -> "$hue°"; 1 -> "$saturation%"; else -> "$brightness%" }
-            }
-        }
-        fun paintPreview() {
-            val clear=number(SettingsProvider.KEY_ICON_APPEARANCE)==0
-            val base=com.cosmod.launcherglass.util.IconPalette.from(1,values[0],values[1],values[2],darkIcons(),clear)
-            val palette=CustomIconTone.apply(base,bool(CustomIconTone.ENABLED),::number)
-            if (number(colorKey) == 1) appearancePreview?.setPaletteOverride(palette)
-            else appearancePreview?.refresh()
-            previewShape.setColor(palette.background)
-            glyph.imageTintList=ColorStateList.valueOf(palette.foreground)
-            clearBackdrop.visibility=if(clear)View.VISIBLE else View.GONE
-            glyphControls.visibility=if(bool(CustomIconTone.ENABLED))View.VISIBLE else View.GONE
-            if(useCoui) {
-                tint?.isChecked=!clear
-                themePill?.select(if (darkIcons()) 1 else 0)
-            }
-            val accent=Color.HSVToColor(floatArrayOf(values[0].toFloat(),if(clear)0f else values[1]/100f,values[2]/100f))
-            previewLabel.text=String.format("#%06X",accent and 0xffffff)
-            preview.contentDescription=getString(R.string.ui_color_preview,previewLabel.text)
-            updateBands(backgroundBands,clear,values[0],values[1],values[2])
-            updateBands(logoBands,clear,number(CustomIconTone.HUE),number(CustomIconTone.SATURATION),
-                number(CustomIconTone.glyphBrightnessKey(clear)))
-        }
-        fun chooseAppearance(index:Int) {
-            if(!updatingUi) {
-                haptic(appearances)
-                backgroundBands.forEach { it.band.commitValue() }
-                logoBands.forEach { it.band.commitValue() }
-                save(SettingsProvider.KEY_ICON_APPEARANCE,index)
-                keys=activeKeys();values=keys.map {number(it)}.toMutableList()
-                paintPreview()
-            }
-        }
-        if(useCoui){
-            tint?.setOnCheckedChangeListener {_,checked ->chooseAppearance(if(checked)1 else 0)}
-            appearances.setOnClickListener {tint?.performClick()}
-            rowRipple(appearances)
-        }
-        else (appearances as com.google.android.material.button.MaterialButtonToggleGroup).addOnButtonCheckedListener {_,id,checked ->
-            if(checked)chooseAppearance(if(id==appearanceButtons[0].id)0 else 1)
-        }
-        add(details,text(getString(R.string.ui_custom_icon_background),13f,muted=true,bold=true))
-        listOf(R.string.ui_hue,R.string.ui_saturation,R.string.ui_custom_background_brightness).forEachIndexed { index,label ->
-            backgroundBands+=colorBandRow(details,index,label) { next,commit ->
-                values[index]=next
-                if(commit)save(keys[index],next) else paintPreview()
-            }
-        }
-        add(clearBackdrop,slider(getString(R.string.ui_blur_brightness),CustomIconTone.BACKDROP_BRIGHTNESS,0,100,"%",
-            restore=true,onPreview={paintPreview()}))
-        gate(clearBackdrop){blur() && !colorOnly()}
-        add(details,clearBackdrop)
-        divider(details)
-        add(details,switchRow(getString(R.string.ui_custom_icon_logo_color),CustomIconTone.ENABLED),top=8)
-        listOf(R.string.ui_hue,R.string.ui_saturation,R.string.ui_custom_logo_brightness).forEachIndexed { index,label ->
-            logoBands+=colorBandRow(glyphControls,index,label) { next,commit ->
-                val key=when(index) {
-                    0 -> CustomIconTone.HUE
-                    1 -> CustomIconTone.SATURATION
-                    else -> CustomIconTone.glyphBrightnessKey(number(SettingsProvider.KEY_ICON_APPEARANCE)==0)
-                }
-                if(commit)save(key,next) else {
-                    prefs.edit().putInt(key,next).apply()
-                    paintPreview()
-                }
-            }
-        }
-        add(details,glyphControls)
-        refreshers.add {
-            keys=activeKeys()
-            values=keys.map {number(it)}.toMutableList()
-            if(appearances is com.google.android.material.button.MaterialButtonToggleGroup)
-                appearances.check(appearanceButtons[number(SettingsProvider.KEY_ICON_APPEARANCE).coerceIn(0,1)].id)
-            updateMode();paintPreview()
-        }
-        updateMode();paintPreview()
-        if (inline) add(parent, group)
-        else {
-            val section = card(group)
-            gates.add(0, Gate(section, ::master))
-            add(parent, section, bottom = 12)
-        }
     }
 
     private fun section(parent:LinearLayout,title:String,subtitle:String,key:String,
@@ -2728,7 +2983,7 @@ class MainActivity : AppCompatActivity() {
         toggleViews.add(this to key)
     }
     private fun resetKeys(key: String): List<String> = when (key) {
-        AutoIconStyle.BACKGROUND -> AutoIconStyle.switches.keys.toList()+listOf(AutoIconStyle.BLUR_RADIUS,
+        AutoIconStyle.BACKGROUND -> AutoIconStyle.switches.keys.filterNot { it == AutoIconStyle.ICON_SNOW }+listOf(AutoIconStyle.BLUR_RADIUS,
             AutoIconStyle.BLUR_LIGHTENING,AutoIconStyle.EDGE_WIDTH,AutoIconStyle.REFRACTION,AutoIconStyle.EDGE_HIGHLIGHT)
         AutoIconStyle.BLUR -> listOf(key,AutoIconStyle.BLUR_RADIUS)
         AutoIconStyle.TONE -> listOf(key,AutoIconStyle.BLUR_LIGHTENING)
@@ -2848,14 +3103,15 @@ class MainActivity : AppCompatActivity() {
         resets.add(button to keys)
         return button
     }
-    private fun switchRow(label: String, key: String, subtitle: String? = null,
+    private fun switchRow(label: String, key: String, subtitle: CharSequence? = null,
         expanded: Boolean = false, onExpand: ((Boolean) -> Unit)? = null): LinearLayout {
         if (useCoui) return couiSwitchRow(label, key, subtitle, expanded, onExpand)
         val wrapper = column()
         val line = row().apply { setPadding(dp(16),dp(12),dp(8),dp(12)); minimumHeight = dp(72) }
         val labels = column()
         add(labels, text(label, 16f, bold = key == SettingsProvider.KEY_ENABLED))
-        if (key == SettingsProvider.KEY_ENABLED && subtitle != null) add(labels,text(subtitle,12f,true),5)
+        if (subtitle != null && (key == SettingsProvider.KEY_ENABLED || key == SettingsProvider.KEY_STATIC_ANIMATION_BLUR))
+            add(labels,text(subtitle,12f,true),5)
         line.addView(labels, LinearLayout.LayoutParams(0,-2,1f))
         val toggle = makeSwitch(label, key)
         val actions=mutableListOf<View>(resetButton(key),toggle)
@@ -2920,14 +3176,103 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private class FlatSliderBinding(
+        val read: () -> Int,
+        val default: Int,
+        val commit: (Int) -> Unit,
+        val format: (Int) -> String
+    )
+
+    private fun flatSlider(parent:LinearLayout,label:Int,key:String,maximum:Int=100,minimum:Int=0,suffix:String="%",
+        neutral:Int=0,hint:Int?=null,parentKey:String?=null,groupKey:String?=null,showSavedWhenOff:Boolean=false) {
+        val binary=maximum==1
+        val default=when {
+            !showSavedWhenOff && groupKey!=null && !SettingsDefaults.boolean(groupKey) -> neutral
+            binary -> if(SettingsDefaults.boolean(key))1 else 0
+            else -> SettingsDefaults.integer(key)
+        }
+        val binding=FlatSliderBinding(
+            read = {
+                when {
+                    !showSavedWhenOff && (parentKey!=null && !bool(parentKey) || groupKey!=null && !bool(groupKey)) -> neutral
+                    binary -> if(bool(key))1 else 0
+                    else -> number(key)
+                }
+            },
+            default = default,
+            commit = { value ->
+                val stored=if(binary)value!=0 else value
+                save(key,stored) { if(parentKey!=null && !showSavedWhenOff)enableFlatSlider(parentKey,groupKey) }
+                refreshControls()
+            },
+            format = {
+                when {
+                    binary -> getString(if(it==0)R.string.ui_coui_off else R.string.ui_coui_on)
+                    minimum<0 && it==minimum -> getString(R.string.ui_auto_icons_auto)
+                    else -> "$it$suffix"
+                }
+            }
+        )
+        if(parent.childCount>0)divider(parent)
+        add(parent,slider(getString(label),key,minimum,maximum,suffix,hint?.let { getString(it) },flat=binding))
+    }
+
+    private fun SharedPreferences.Editor.enableFlatSlider(parentKey:String,groupKey:String?) {
+        val parentWasOff=!bool(parentKey)
+        // Existing installs and presets can still have the old switches off.
+        // Activating one row must not restore the old values of its siblings.
+        if(parentWasOff){
+            val groups=when(parentKey) {
+                SettingsProvider.KEY_DESIGN_ENABLED -> listOf(SettingsProvider.KEY_ICON_STROKE,
+                    SettingsProvider.KEY_GLYPH_STROKE,SettingsProvider.KEY_GLYPH_BOTTOM_SHADE_ENABLED,
+                    SettingsProvider.KEY_GLYPH_SHADOW,SettingsProvider.KEY_VOLUME_ENABLED)
+                AutoIconStyle.BACKGROUND -> listOf(AutoIconStyle.BLUR,AutoIconStyle.TONE,AutoIconStyle.LOCATIONS)
+                else -> emptyList()
+            }
+            groups.forEach { putBoolean(it,false) }
+            putBoolean(parentKey,true)
+        }
+        if(groupKey!=null && (parentWasOff || !bool(groupKey))){
+            when(groupKey){
+                AutoIconStyle.TONE -> {
+                    putInt(AutoIconStyle.OPACITY,-1)
+                    putInt(AutoIconStyle.PLATE_SATURATION,100)
+                    putInt(AutoIconStyle.BACKDROP_VIBRANCY,100)
+                    putInt(AutoIconStyle.BLUR_LIGHTENING,50)
+                }
+                AutoIconStyle.LOCATIONS -> {
+                    putBoolean(AutoIconStyle.DRAWER,false)
+                    putBoolean(AutoIconStyle.FOLDER_ICONS,false)
+                }
+            }
+            putBoolean(groupKey,true)
+        }
+    }
+
     private fun slider(label: String, key: String, min: Int, max: Int, suffix: String, hint: String? = null,
-        restore: Boolean = false, onPreview: ((Int) -> Unit)? = null): LinearLayout {
-        val group = column().apply { setPadding(dp(20),dp(if(useCoui)12 else 18),dp(20),dp(if(useCoui)6 else 10)) }
-        val labels = row()
-        labels.addView(text(label,if(useCoui)16f else 14f), LinearLayout.LayoutParams(0,-2,1f))
-        fun formatted(n:Int)="${if(min<0 && n>0)"+" else ""}$n$suffix"
-        val value = text(formatted(number(key)),14f,bold = !useCoui).apply {
-            setTextColor(if(useCoui)secondaryText else primary); setPadding(dp(12),0,0,0)
+        restore: Boolean = false, onPreview: ((Int) -> Unit)? = null, flat:FlatSliderBinding?=null,
+        centered:Boolean=false): LinearLayout {
+        val compact=flat!=null
+        val group=column().apply {
+            if(compact)setPaddingRelative(dp(16),dp(2),dp(16),dp(3))
+            else setPadding(dp(20),dp(if(useCoui)12 else 18),dp(20),dp(if(useCoui)6 else 10))
+        }
+        val labels=if(compact)LinearLayout(this).apply {gravity=Gravity.CENTER_VERTICAL} else row()
+        val name=text(label,if(useCoui)16f else 14f)
+        val title=if(compact) LinearLayout(this).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            addView(name,LinearLayout.LayoutParams(-2,-2,1f))
+        }else null
+        val titleView=if(title==null)name else FrameLayout(this).apply {
+            addView(title,FrameLayout.LayoutParams(-2,-2,Gravity.START or Gravity.CENTER_VERTICAL))
+        }
+        labels.addView(titleView,LinearLayout.LayoutParams(0,-2,1f))
+        fun formatted(n:Int)=flat?.format?.invoke(n) ?: "${if(min<0 && n>0)"+" else ""}$n$suffix"
+        fun current()=flat?.read?.invoke() ?: number(key)
+        val value = text(formatted(current()),14f,bold = !useCoui).apply {
+            setTextColor(if(useCoui)secondaryText else primary)
+            gravity=Gravity.END
+            if(compact)minWidth=dp(52)else setPadding(dp(12),0,0,0)
         }
         labels.addView(value)
         if (restore) labels.addView(text(getString(R.string.ui_reset), 14f).apply {
@@ -2938,29 +3283,53 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { haptic(it); resetToDefaults(listOf(key)) }
         })
         add(group, labels)
-        if(hint != null) add(group, text(hint,12f,true),6)
-        val control = CouiSlider(this, primary, color(M.attr.colorSurfaceContainerHigh)).apply {
+        if(hint != null) add(group, text(hint,12f,true),if(compact)0 else 6)
+        val control = CouiSlider(this,heightDp=if(compact)40 else 48,insetDp=if(compact)4f else 12f).apply {
             valueFrom = min.toFloat(); valueTo = max.toFloat(); stepSize = 1f
-            this.value = number(key).coerceIn(min,max).toFloat()
+            startFromMiddle=centered
+            this.value = current().coerceIn(min,max).toFloat()
             contentDescription = label
+        }
+        if(flat!=null && title!=null){
+            title.addView(androidx.appcompat.widget.AppCompatImageButton(this).apply {
+                setImageResource(R.drawable.ic_restart)
+                imageTintList=ColorStateList.valueOf(secondaryText)
+                contentDescription=getString(R.string.ui_reset_slider,label)
+                isFocusable=true
+                isClickable=true
+                scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(11),dp(11),dp(11),dp(11))
+                rowRipple(this)
+                setOnClickListener {
+                    haptic(it)
+                    control.discardPendingChange()
+                    flat.commit(flat.default)
+                }
+            },LinearLayout.LayoutParams(dp(38),dp(38)).apply {marginStart=dp(2)})
         }
         refreshers.add {
             if(!control.isEditing) {
-                control.value=number(key).coerceIn(min,max).toFloat()
-                value.text=formatted(number(key))
+                val selected=current()
+                control.value=selected.coerceIn(min,max).toFloat()
+                value.text=formatted(selected)
             }
         }
         control.onValueChanged = { changed ->
             val n = changed.roundToInt(); value.text = formatted(n)
-            // Keep previews live and notify the launcher only after the slider settles.
-            prefs.edit().putInt(key,n).apply();onPreview?.invoke(n)
+            // Tracking only moves the thumb and value. Live previews opt in.
+            if(onPreview!=null){
+                if(flat==null)prefs.edit().putInt(key,n).apply()
+                onPreview(n)
+            }
         }
-        control.onFinish = { save(key, it.roundToInt()) }
-        add(group, control, 6)
+        control.onFinish = {
+            if(flat==null)save(key,it.roundToInt()) else flat.commit(it.roundToInt())
+        }
+        add(group, control, if(compact)0 else 6)
         return group
     }
     private fun effectGroup(parent: LinearLayout, label: String, switchKey: String, sliderLabel: String, sliderKey: String,
-        max: Int = 100, allowed: () -> Boolean = { design() }, hint: String? = null, min: Int = 0, suffix: String = "%",
+        max: Int = 100, allowed: () -> Boolean, hint: String? = null, min: Int = 0, suffix: String = "%",
         onPreview: ((Int) -> Unit)? = null,
         extra: ((LinearLayout) -> Unit)? = null) {
         val group = column()
@@ -2973,44 +3342,6 @@ class MainActivity : AppCompatActivity() {
         add(group, switchRow(label,switchKey,expanded=false) { open ->
             reveal(details,open)
         })
-        add(group,details)
-        add(parent,card(group,true),top=8,bottom=4)
-    }
-
-    private fun glyphOutlineGroup(parent: LinearLayout) {
-        val group=column()
-        val details=column().apply { visibility=View.GONE }
-        gate(details) { design() && bool(SettingsProvider.KEY_GLYPH_STROKE) }
-        divider(details)
-        add(details,slider(getString(R.string.ui_logo_outline_opacity),SettingsProvider.KEY_GLYPH_STROKE_OPACITY,0,100,"%"))
-        add(details,slider(getString(R.string.ui_logo_outline_width),SettingsProvider.KEY_GLYPH_STROKE_WIDTH,0,100,"%"))
-        add(details,slider(getString(R.string.ui_logo_outline_brightness),SettingsProvider.KEY_GLYPH_STROKE_BRIGHTNESS,0,100,"%"))
-        add(group,switchRow(getString(R.string.ui_logo_outline),SettingsProvider.KEY_GLYPH_STROKE,expanded=false) { open -> reveal(details,open) })
-        add(group,details)
-        add(parent,card(group,true),top=8,bottom=4)
-    }
-
-    private fun blurToneGroup(parent:LinearLayout) {
-        val group=column()
-        val title=getString(R.string.ui_blur_tone)
-        val details=column().apply {visibility=View.GONE}
-        add(group,switchRow(title,SettingsProvider.KEY_BLUR_TONE_ENABLED,expanded=false) {open -> reveal(details,open)})
-        gate(details) {blur() && bool(SettingsProvider.KEY_BLUR_TONE_ENABLED)}
-        for((label,sliderKey) in listOf(
-            R.string.ui_plate_opacity to SettingsProvider.KEY_BG_OPACITY,
-            R.string.ui_blur_saturation to SettingsProvider.KEY_BLUR_SATURATION,
-            R.string.ui_blur_vibrancy to SettingsProvider.KEY_BLUR_VIBRANCY,
-            R.string.ui_blur_brightness to SettingsProvider.KEY_BLUR_LIGHTENING)) {
-            divider(details)
-            val hint=getString(when(sliderKey) {
-                SettingsProvider.KEY_BG_OPACITY -> R.string.ui_plate_opacity_hint
-                SettingsProvider.KEY_BLUR_VIBRANCY -> R.string.ui_blur_vibrancy_hint
-                SettingsProvider.KEY_BLUR_SATURATION -> R.string.ui_blur_saturation_hint
-                else -> R.string.ui_blur_lightening_hint
-            })
-            val control=slider(getString(label),sliderKey,0,if(sliderKey==SettingsProvider.KEY_BLUR_SATURATION || sliderKey==SettingsProvider.KEY_BLUR_VIBRANCY)200 else 100,"%",hint)
-            add(details,control)
-        }
         add(group,details)
         add(parent,card(group,true),top=8,bottom=4)
     }
@@ -3030,11 +3361,12 @@ class MainActivity : AppCompatActivity() {
         setIconResource(R.drawable.ic_telegram);iconSize=dp(24)
         backgroundTintList=ColorStateList.valueOf(ContextCompat.getColor(context,R.color.ui_telegram))
         setTextColor(Color.WHITE);iconTint=ColorStateList.valueOf(Color.WHITE)
-        setOnClickListener {
-            haptic(it)
-            try {startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/CherryPickIcons")))}
-            catch(_:Exception){Toast.makeText(context,R.string.ui_telegram_error,Toast.LENGTH_SHORT).show()}
-        }
+        setOnClickListener {haptic(it);openTelegram()}
+    }
+
+    private fun openTelegram() {
+        try {startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/CherryPickIcons")))}
+        catch(_:ActivityNotFoundException){Toast.makeText(this,R.string.ui_telegram_error,Toast.LENGTH_SHORT).show()}
     }
 
     private fun supportButton() = actionButton(primary = true).apply {
@@ -3125,10 +3457,10 @@ class MainActivity : AppCompatActivity() {
             }
         val groupInset = if (useCoui) CouiGeometry.GROUP_INSET_DP else 0
         add(body, card(interfaceOption, contentInset = groupInset), bottom = 12)
-        val galleryEntry = couiValueRow(getString(R.string.ui_coui_gallery)) { navigate(SettingsScreen.COUI_GALLERY) }
+        val galleryEntry = sectionEntry(R.string.ui_coui_gallery,SettingsScreen.COUI_GALLERY)
         if (useCoui) {
             val tools = column()
-            add(tools, couiValueRow(getString(R.string.ui_developer_mode)) { navigate(SettingsScreen.DEVELOPER) })
+            add(tools, sectionEntry(R.string.ui_developer_mode,SettingsScreen.DEVELOPER))
             divider(tools)
             add(tools, galleryEntry)
             add(body, card(tools, contentInset = groupInset), bottom = 12)
@@ -3227,15 +3559,11 @@ class MainActivity : AppCompatActivity() {
             add(developerOptions, if (useCoui) card(controls, contentInset = CouiGeometry.GROUP_INSET_DP)
                 else controls, bottom = if (useCoui) 12 else 0)
         }
-        val transparency=slider(getString(R.string.ui_blur_transparency_experiment),SettingsProvider.KEY_BLUR_TRANSPARENCY,
-            0,100,"%",getString(R.string.ui_blur_transparency_experiment_hint),restore=true)
-        gate(transparency){number(AutoIconStyle.ENGINE)!=1}
-        val haze=switchRow(getString(R.string.ui_ios_haze),SettingsProvider.KEY_HAZE_ENABLED,getString(R.string.ui_ios_haze_hint))
-        gate(haze){android.os.Build.VERSION.SDK_INT>=33}
-        group(R.string.ui_background_blur) { controls ->
-            add(controls, transparency)
-            if (useCoui) divider(controls)
-            add(controls, haze)
+        val christmas=android.os.Build.VERSION.SDK_INT>=33 && number(AutoIconStyle.MATERIAL)==AutoIconStyle.CHRISTMAS
+        if(!christmas){
+            val haze=switchRow(getString(R.string.ui_ios_haze),SettingsProvider.KEY_HAZE_ENABLED,getString(R.string.ui_ios_haze_hint))
+            gate(haze){android.os.Build.VERSION.SDK_INT>=33}
+            group(R.string.ui_background_blur) { controls -> add(controls,haze) }
         }
         group(R.string.ui_developer_music_island) { controls ->
             add(controls, switchRow(getString(R.string.ui_music_island_expansion), SettingsProvider.KEY_MUSIC_ISLAND_EXPANSION,
@@ -3261,10 +3589,12 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.ui_module_logging_hint)))
         }
         group(R.string.ui_developer_rendering) { controls ->
-            val edgeHighlight = switchRow(getString(R.string.ui_kyant_highlight), SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT,
-                getString(R.string.ui_auto_edge_highlight_hint))
-            gate(edgeHighlight) { number(AutoIconStyle.ENGINE) == 1 }
-            add(controls, edgeHighlight)
+            if(!christmas){
+                val edgeHighlight=switchRow(getString(R.string.ui_kyant_highlight),SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT,
+                    getString(R.string.ui_auto_edge_highlight_hint))
+                gate(edgeHighlight){number(AutoIconStyle.ENGINE)==1}
+                add(controls,edgeHighlight)
+            }
             val options = listOf(
                 Triple(R.string.ui_gpu_effects, SettingsProvider.KEY_GPU_EFFECTS, R.string.ui_gpu_effects_hint),
                 Triple(R.string.ui_smooth_swipe_lead, SettingsProvider.KEY_SMOOTH_SWIPE_LEAD, R.string.ui_smooth_swipe_lead_hint),
@@ -3278,7 +3608,7 @@ class MainActivity : AppCompatActivity() {
                 Triple(R.string.ui_scene_drag_backdrop, SettingsProvider.KEY_SCENE_DRAG_BACKDROP, R.string.ui_scene_drag_backdrop_hint)
             )
             options.forEach { (label, key, hint) ->
-                divider(controls)
+                if(controls.childCount>0)divider(controls)
                 add(controls, switchRow(getString(label), key, getString(hint)))
             }
         }
@@ -3295,7 +3625,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun updateFluxWarning() {
-        fluxWarning?.visibility=if(::prefs.isInitialized && prefs.getInt(SettingsProvider.KEY_NATIVE_FLUX_SUPPORT,0)==2)View.VISIBLE else View.GONE
+        val card = fluxWarning ?: return
+        val visible = ::prefs.isInitialized && prefs.getInt(SettingsProvider.KEY_NATIVE_FLUX_SUPPORT,0)==2
+        card.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible || !overviewResumed || navigation.current != SettingsScreen.HOME || !ValueAnimator.areAnimatorsEnabled()) {
+            stopFluxPulse()
+            return
+        }
+        if (fluxPulse != null) return
+        fluxPulse = ValueAnimator.ofArgb(fluxWarningRed, Color.rgb(143, 13, 26)).apply {
+            duration = 1500L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { card.setCardBackgroundColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    private fun stopFluxPulse() {
+        fluxPulse?.cancel()
+        fluxPulse = null
+        fluxWarning?.setCardBackgroundColor(fluxWarningRed)
     }
     private fun stopModuleBlink(){
         moduleBlink?.cancel();moduleBlink=null
@@ -3324,9 +3674,9 @@ class MainActivity : AppCompatActivity() {
         lsposedText?.text=if(lspActive)getString(R.string.ui_lsposed_enabled) else getString(R.string.ui_lsposed_disabled)
         statusText?.text=if(active)getString(R.string.ui_cherrypick_enabled) else getString(R.string.ui_cherrypick_disabled)
         val dot=when {
-            missing || unverified -> secondaryText
-            active -> onSurface
-            else -> secondaryText
+            missing || unverified -> Color.rgb(145,145,145)
+            active -> Color.rgb(52,193,113)
+            else -> Color.rgb(232,84,84)
         }
         statusDot?.backgroundTintList=ColorStateList.valueOf(dot)
         statusHint?.apply {

@@ -7,9 +7,11 @@ import android.graphics.*
 import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
+import com.cosmod.launcherglass.xposed.GlassFinish
 import com.cosmod.launcherglass.xposed.GlassStyle
 import com.cosmod.launcherglass.xposed.KyantOptics
 import com.cosmod.launcherglass.xposed.LiquidGlassShader
+import com.cosmod.launcherglass.xposed.MaterialFinish
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -25,7 +27,9 @@ internal class UiLiquidGlass(
     private val trackSourceContent:Boolean=true,
     private val initialSurface:Surface=Surface.REGULAR,
     private val foreground:View?=null,
-    refract:Boolean=true
+    refract:Boolean=true,
+    private val backdropFinish: GlassFinish? = null,
+    private val neutralBackdrop: Boolean = false
 ) : View(context) {
     enum class Surface { REGULAR, COUI_BOTTOM_SHEET, TAB_TRACK, TAB_THUMB }
     private val density = resources.displayMetrics.density
@@ -44,6 +48,8 @@ internal class UiLiquidGlass(
     private val ownLocation = IntArray(2)
     private val sourceLocation = IntArray(2)
     private var externalPosition: Point? = null
+    private var externalScaleX = 1f
+    private var externalScaleY = 1f
     private var recordedX = Int.MIN_VALUE
     private var recordedY = Int.MIN_VALUE
     private var recordedScaleX = Float.NaN
@@ -82,11 +88,18 @@ internal class UiLiquidGlass(
     }
 
     /** Draw the same lens in a Compose slot whose position comes from LayoutCoordinates. */
-    fun drawAt(canvas: Canvas, x: Int, y: Int, w: Int, h: Int) {
+    fun drawAt(canvas: Canvas, x: Int, y: Int, w: Int, h: Int, scaleX: Float = 1f, scaleY: Float = 1f) {
         if (w <= 0 || h <= 0) return
         val position = externalPosition ?: Point().also { externalPosition = it }
         if (position.x != x || position.y != y) {
             position.set(x, y)
+            needsCapture = true
+        }
+        val safeScaleX = scaleX.coerceAtLeast(.1f)
+        val safeScaleY = scaleY.coerceAtLeast(.1f)
+        if (externalScaleX != safeScaleX || externalScaleY != safeScaleY) {
+            externalScaleX = safeScaleX
+            externalScaleY = safeScaleY
             needsCapture = true
         }
         if (w != width || h != height) {
@@ -170,8 +183,14 @@ internal class UiLiquidGlass(
             RenderEffect.createRuntimeShaderEffect(it.updateLifted(alpha, w, h, margin.toFloat(),
                 wrapperWidth, wrapperHeight, null, radius / min(w, h), style), "backdrop")
         } else null
-        val material=if(effect!=null && blur!=null)RenderEffect.createChainEffect(effect,blur)else effect ?: blur
-        scene.setRenderEffect(material)
+        val lensAndBlur=if(effect!=null && blur!=null)RenderEffect.createChainEffect(effect,blur)else effect ?: blur
+        val material = if (neutralBackdrop) {
+            val matrix = ColorMatrix().apply { setSaturation(.22f) }
+            val filter = ColorMatrixColorFilter(matrix)
+            if (lensAndBlur != null) RenderEffect.createColorFilterEffect(filter, lensAndBlur)
+            else RenderEffect.createColorFilterEffect(filter)
+        } else lensAndBlur
+        scene.setRenderEffect(backdropFinish?.let { MaterialFinish.effect(material,wrapperWidth,wrapperHeight,it) } ?: material)
         edgePaint.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
             intArrayOf(0x70FFFFFF, 0x14FFFFFF, 0x05FFFFFF, 0x42FFFFFF),
             floatArrayOf(0f, .37f, .70f, 1f), Shader.TileMode.CLAMP)
@@ -195,8 +214,8 @@ internal class UiLiquidGlass(
                 behind.getLocationOnScreen(sourceLocation)
                 recordedX = ownLocation[0] - sourceLocation[0]
                 recordedY = ownLocation[1] - sourceLocation[1]
-                recordedScaleX = totalScale(true)
-                recordedScaleY = totalScale(false)
+                recordedScaleX = if (screen == null) totalScale(true) else externalScaleX
+                recordedScaleY = if (screen == null) totalScale(false) else externalScaleY
                 if(foreground!=null && behind.parent===parent && foreground.parent===parent){
                     // Track and labels are siblings below the lens. Their local
                     // transforms avoid screen-pixel rounding on every drag frame.
@@ -213,10 +232,8 @@ internal class UiLiquidGlass(
                 }else{
                     recording.translate(margin - recordedX / recordedScaleX, margin - recordedY / recordedScaleY)
                     recording.scale(1f / recordedScaleX, 1f / recordedScaleY)
-                    if (behind is androidx.core.widget.NestedScrollView) behind.getChildAt(0)?.let { content ->
-                        recording.translate((content.left - behind.scrollX).toFloat(), (content.top - behind.scrollY).toFloat())
-                        content.draw(recording)
-                    } else behind.draw(recording)
+                    if (behind is androidx.core.widget.NestedScrollView) behind.drawScrollContent(recording)
+                    else behind.draw(recording)
                 }
                 if(trackSourceContent)capturedScroll = scrollStamp(behind)
             }
@@ -235,7 +252,7 @@ internal class UiLiquidGlass(
         paint.color = tintColor ?: when(initialSurface){
             Surface.COUI_BOTTOM_SHEET -> if (canvas.isHardwareAccelerated) Color.TRANSPARENT
                 else CouiBottomSheetMaterial.fallbackColor
-            Surface.TAB_TRACK ->if(dark)0x8016181d.toInt()else 0x88f5f5fa.toInt()
+            Surface.TAB_TRACK ->if(dark)0x80202020.toInt()else 0x88f5f5f5.toInt()
             Surface.TAB_THUMB ->if(dark)0x39ffffff else 0x65ffffff
             Surface.REGULAR ->if(dark)(if(selection)0x42ffffff else 0x69303030)else
                 (if(selection)0x79ffffff else 0xb0f4f4f4).toInt()

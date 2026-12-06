@@ -13,7 +13,8 @@ data class ProcessedIcon(
     val plateMaskBitmap: Bitmap,
     val bgColor: Int,
     val origin: IconOrigin = IconOrigin.PLATE,
-    val artwork: ArtworkSource? = null
+    val artwork: ArtworkSource? = null,
+    val christmasGlyph: Bitmap? = null
 )
 
 object IconBitmapProcessor {

@@ -25,4 +25,26 @@ class SettingsNavigationTest {
         assertEquals(1,restored.current.tab)
         assertTrue(restored.back());assertEquals(SettingsScreen.DESKTOP,restored.current)
     }
+
+    @Test fun slidingThroughTabsOnlyCommitsTheFinalSelection() {
+        val nav=SettingsNavigation()
+        assertTrue(nav.previewTab(SettingsScreen.MODULE))
+        assertEquals(SettingsScreen.MODULE,nav.current)
+        assertEquals(SettingsScreen.HOME,SettingsNavigation(nav.save()).current)
+        assertTrue(nav.previewTab(SettingsScreen.APP))
+        assertFalse(nav.open(SettingsScreen.APP))
+        assertTrue(nav.back())
+        assertEquals(SettingsScreen.HOME,nav.current)
+        assertFalse(nav.back())
+    }
+
+    @Test fun returningToTheOriginalTabLeavesHistoryUnchanged() {
+        val nav=SettingsNavigation()
+        nav.open(SettingsScreen.MODULE)
+        nav.previewTab(SettingsScreen.APP)
+        assertTrue(nav.previewTab(SettingsScreen.MODULE))
+        assertFalse(nav.open(SettingsScreen.MODULE))
+        assertTrue(nav.back())
+        assertEquals(SettingsScreen.HOME,nav.current)
+    }
 }

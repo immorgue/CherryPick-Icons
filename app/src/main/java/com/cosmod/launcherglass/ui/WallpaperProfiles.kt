@@ -13,6 +13,7 @@ internal object WallpaperProfiles {
         SettingsProvider.KEY_HIDE_HOME_GESTURE_BAR,SettingsProvider.KEY_SCENE_DRAG_BACKDROP,SettingsProvider.KEY_STATIC_ANIMATION_BLUR,SettingsProvider.KEY_MODULE_LOGGING,
         SettingsProvider.KEY_GPU_EFFECTS,SettingsProvider.KEY_DOCK_BLUR_HEIGHT,SettingsProvider.KEY_DOCK_BLUR_Y,SettingsProvider.KEY_MUSIC_ISLAND_EXPANSION,
         SettingsProvider.KEY_HAZE_ENABLED,SettingsProvider.KEY_BLUR_TRANSPARENCY,SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT,
+        com.cosmod.launcherglass.util.AutoIconStyle.DETAILS,
         SettingsProvider.KEY_MUSIC_ISLAND_BLUR,SettingsProvider.KEY_MUSIC_ISLAND_GLOW,
         SettingsProvider.KEY_MUSIC_ISLAND_OUTER,SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_X,SettingsProvider.KEY_MUSIC_ISLAND_CONTENT_Y,
         SettingsProvider.KEY_MUSIC_ISLAND_RADIUS,
@@ -74,20 +75,6 @@ internal object WallpaperProfiles {
     fun count(context:Context)=store(context).all.keys.count {it.startsWith("profile:")}
     private fun readAppearance(json: JSONObject): Map<String, Any> = SettingsDefaults.migrateWidgetSwitches(
         keys.mapNotNull { key -> json.opt(key)?.takeIf { it is Int || it is Boolean }?.let { key to it } }.toMap())
+        .let { it+UnifiedIconSettings.migrate(it) }
 
-    @Synchronized fun copyFrom(context:Context,prefs:SharedPreferences,identity:String):Boolean {
-        val saved=store(context).getString(profileKey(identity),null)?.let(::JSONObject) ?: return false
-        val appearance = readAppearance(saved)
-        val schema=SettingsDefaults.portable();val editor=prefs.edit()
-        for(key in keys){
-            val value=appearance[key]
-            when {
-                value is Boolean && schema[key] is Boolean -> editor.putBoolean(key,value)
-                value is Int && schema[key] is Int -> editor.putInt(key,value)
-                else -> editor.remove(key)
-            }
-        }
-        check(editor.commit());saveCurrent(context,prefs)
-        return true
-    }
 }

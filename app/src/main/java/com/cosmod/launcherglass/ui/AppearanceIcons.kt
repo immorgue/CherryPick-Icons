@@ -36,8 +36,8 @@ internal object AppearanceIcons {
         val samples = linkedMapOf<String, Sample>()
         for (alternatives in systemApps) {
             for (name in alternatives) {
-                val icon = runCatching { rawIcon(context, name) }.getOrNull() ?: continue
-                samples[name] = render(icon)
+                val sample = runCatching { render(rawIcon(context, name)) }.getOrNull() ?: continue
+                samples[name] = sample
                 break
             }
             if (samples.size == 8) break
@@ -47,9 +47,10 @@ internal object AppearanceIcons {
             for (entry in pm.queryIntentActivities(launcher, 0)) {
                 val name = entry.activityInfo.packageName
                 if (name in samples || name == context.packageName) continue
-                val icon = runCatching { entry.loadIcon(pm) }.getOrNull() ?: continue
-                if (icon !is AdaptiveIconDrawable) continue
-                samples[name] = render(icon)
+                val sample = runCatching {
+                    (entry.loadIcon(pm) as? AdaptiveIconDrawable)?.let { render(it) }
+                }.getOrNull() ?: continue
+                samples[name] = sample
                 if (samples.size == 8) break
             }
         }

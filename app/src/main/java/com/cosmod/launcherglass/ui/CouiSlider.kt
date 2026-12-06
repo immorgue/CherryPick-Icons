@@ -119,13 +119,17 @@ internal open class CouiSlider(context: Context, private val accent: Int? = null
     }
 
     fun commitValue() = finishChange()
+    fun discardPendingChange() {
+        removeCallbacks(finish)
+        isEditing=false
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> { removeCallbacks(finish); touching = true }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 touching = false
-                if (isEditing) postDelayed(finish, 180)
+                if (isEditing) postOnAnimation(finish)
             }
         }
         return super.dispatchTouchEvent(event)

@@ -55,10 +55,13 @@ object AutoIconPalette {
     }
     fun resolve(context: Context, settings: Bundle, nativeDark: Boolean): IconPalette? {
         if (settings.getInt(AutoIconStyle.ENGINE, AutoIconStyle.DEFAULT_ENGINE) != 1) return null
-        val look = settings.getInt(AutoIconStyle.LOOK, AutoIconStyle.DEFAULT_LOOK).coerceIn(0, 3)
-        val wallpaper = wallpaper(context)
-        val dark = look == AutoIconStyle.DARK || (look == AutoIconStyle.DEFAULT && nativeDark) ||
-            (look != AutoIconStyle.DEFAULT && AutoIconStyle.dark(settings.getInt(AutoIconStyle.THEME, 0), wallpaper.luminance))
+        val savedLook = AutoIconStyle.value(settings,AutoIconStyle.LOOK)
+        val look = AutoIconStyle.visibleLook(savedLook)
+        val theme = AutoIconStyle.value(settings,AutoIconStyle.themeKey(look))
+        val dark = savedLook==AutoIconStyle.DARK || when(look) {
+            AutoIconStyle.DEFAULT -> AutoIconStyle.defaultDark(theme,nativeDark)
+            else -> AutoIconStyle.dark(theme,wallpaper(context).luminance)
+        }
         fun result(background: Int, foreground: Int, hue: Int = 0, saturation: Int = 0) =
             IconPalette(true, background, foreground, look == AutoIconStyle.CLEAR, hue, saturation,
                 whiteGlyph = !dark, autoLook = look, autoDark = dark)
@@ -66,10 +69,16 @@ object AutoIconPalette {
             AutoIconStyle.DEFAULT -> SystemIconColors.resolve(context, dark).let { flux ->
                 IconPalette(false, flux.background, flux.foreground, systemThemed=true, autoLook=look, autoDark=dark)
             }
-            AutoIconStyle.DARK -> result(0xff131518.toInt(), SystemIconColors.resolve(context, dark).foreground)
-            AutoIconStyle.CLEAR -> result(if (dark) 0xff161616.toInt() else 0xffe5e9ef.toInt(),
-                if (dark) 0xffededed.toInt() else 0xeaffffff.toInt())
+            AutoIconStyle.CLEAR -> {
+                val brightness=AutoIconStyle.value(settings,AutoIconStyle.CLEAR_COLOR_BRIGHTNESS)
+                val background=if(brightness<0) {
+                    if(dark)0xff161616.toInt() else 0xffe5e9ef.toInt()
+                }else IconPalette.from(1,0,0,brightness,dark,clear=true).background
+                result(background,if(dark)0xffededed.toInt() else 0xeaffffff.toInt())
+                    .copy(clearBackdropBrightness=AutoIconStyle.value(settings,AutoIconStyle.CLEAR_PLATE_BRIGHTNESS))
+            }
             else -> {
+                val wallpaper = wallpaper(context)
                 val manual = settings.getInt(AutoIconStyle.SOURCE, 0) == 1
                 val hue = if (manual) settings.getInt(AutoIconStyle.HUE, 220).coerceIn(0, 360) else wallpaper.hue
                 val saturation = if (manual) settings.getInt(AutoIconStyle.SATURATION, 55).coerceIn(0, 100) else wallpaper.saturation

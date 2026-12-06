@@ -2,6 +2,8 @@ package com.cosmod.launcherglass.ui
 
 import android.content.SharedPreferences
 import com.cosmod.launcherglass.BuildConfig
+import com.cosmod.launcherglass.util.IconLogoOverrides
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.InputStream
 
@@ -15,14 +17,15 @@ internal object SettingsTransfer {
     /** Scoped (folder/dock) glass keys: absence means "inherit the icon value". */
     private fun optionalScoped(key: String) = !ScopedSettingsKeys.isOwnKey(key) && ScopedSettingsKeys.baseOf(key) != null
 
-    fun export(prefs: SharedPreferences): String {
+    fun export(saved: Map<String, *>): String {
         val values = JSONObject()
-        val saved = prefs.all
         for ((key, default) in defaults.toSortedMap()) {
             // Absence means inherit the icon value, and must survive a round trip.
             if (optionalScoped(key) && !saved.containsKey(key)) continue
             values.put(key, saved[key] ?: default)
         }
+        val logos=(saved[IconLogoOverrides.KEY] as? Set<*>)?.filterIsInstance<String>().orEmpty()
+        values.put(IconLogoOverrides.KEY,JSONArray(logos.sorted()))
         return JSONObject().put("format", FORMAT).put("version", VERSION)
             .put("moduleVersion", BuildConfig.VERSION_NAME).put("settings", values).toString(2) + "\n"
     }
@@ -48,7 +51,13 @@ internal object SettingsTransfer {
         val schema = defaults
         val values = linkedMapOf<String, Any>()
         for (key in source.keys()) {
-            val default = schema[key] ?: continue // New optional settings may be ignored by older modules.
+            if(key==IconLogoOverrides.KEY){
+                val encoded=source.getJSONArray(key)
+                val entries=(0 until encoded.length()).map {encoded.getString(it)}
+                values[key]=IconLogoOverrides.encode(IconLogoOverrides.read(entries))
+                continue
+            }
+            val default = schema[key] ?: UnifiedIconSettings.legacyBloomDefaults[key] ?: continue
             val value = source.get(key)
             when (default) {
                 is Boolean -> { require(value is Boolean) { "Invalid $key" }; values[key] = value }
@@ -85,7 +94,7 @@ internal object SettingsTransfer {
             SettingsProvider.KEY_LIVE_FPS, SettingsProvider.KEY_DOCK_BLUR_FPS -> 1L..60L
             SettingsProvider.KEY_SWIPE_FPS -> 1L..120L
             SettingsProvider.KEY_DOCK_SIDE_PADDING, SettingsProvider.KEY_DOCK_VERTICAL_PADDING -> 0L..SettingsProvider.DOCK_PADDING_MAX.toLong()
-            SettingsProvider.KEY_BLUR_STYLE -> 0L..SettingsProvider.BLUR_STYLE_KYANT.toLong()
+            SettingsProvider.KEY_BLUR_STYLE -> 0L..SettingsProvider.BLUR_STYLE_CHRISTMAS.toLong()
             SettingsProvider.KEY_BLUR_MODE,
             SettingsProvider.KEY_ICON_APPEARANCE, SettingsProvider.KEY_COLOR_MODE -> 0L..1L
             else -> 0L..100L
@@ -97,7 +106,7 @@ internal object SettingsTransfer {
         val tone = com.cosmod.launcherglass.util.CustomIconTone
         val migrated = SettingsDefaults.migrateWidgetSwitches(values).let {
             if (tone.ENABLED !in it && tone.glyphKeys.any(it::containsKey)) it + (tone.ENABLED to true) else it
-        }
+        }.let { it + UnifiedIconSettings.migrate(it) }
         // Complete replacement of portable settings; retain local state and migration markers.
         for ((key, default) in defaults) {
             val value = migrated[key] ?: if (optionalScoped(key)) null else default
@@ -106,6 +115,9 @@ internal object SettingsTransfer {
                 is Int -> editor.putInt(key, value)
                 else -> editor.remove(key)
             }
+        }
+        (values[IconLogoOverrides.KEY] as? Set<*>)?.let { overrides ->
+            editor.putStringSet(IconLogoOverrides.KEY,overrides.filterIsInstance<String>().toSet())
         }
         check(editor.commit()) { "Could not save preset" }
     }

@@ -63,7 +63,6 @@ internal class ModuleTilePreview(context: Context, slots: Int, private val image
     private val keepIncoming = Paint().apply { shader = wipeMask; blendMode = BlendMode.DST_OUT }
     private val sumWipe = Paint().apply { blendMode = BlendMode.PLUS }
     private var start = 0L
-    private var contain = false
     private val photos = MutableList<Bitmap?>(slots) { null }
     private var readyPhotos = emptyList<Bitmap>()
     private data class Preview(val name: String, val view: ModuleAppearancePreview)
@@ -90,23 +89,27 @@ internal class ModuleTilePreview(context: Context, slots: Int, private val image
     fun bindPreview(index: Int, name: String, preview: ModuleAppearancePreview) {
         previews[index] = Preview(name, preview)
         preview.setCornerRadius(0f)
-        preview.onPreviewChanged = {
-            images.invalidate(name)
-            requestCapture(index)
-        }
+        observe(index, previews.getValue(index))
         requestCapture(index)
     }
 
-    fun showMedia(media: List<Bitmap>) {
-        if (media.isEmpty()) return
-        contain = true
-        readyPhotos = media
-        start = 0L
-        invalidate()
+    private fun observe(index: Int, preview: Preview) {
+        preview.view.onPreviewChanged = {
+            images.invalidate(preview.name)
+            requestCapture(index)
+        }
     }
+
 
     private fun requestCapture(index: Int) {
         if (pending.add(index) && isAttachedToWindow) postOnAnimation(capture)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        previews.forEach { (index, preview) -> observe(index, preview) }
+        pending.addAll(previews.keys)
+        if (pending.isNotEmpty()) postOnAnimation(capture)
     }
 
     override fun onDetachedFromWindow() {
@@ -150,7 +153,7 @@ internal class ModuleTilePreview(context: Context, slots: Int, private val image
     private fun drawPhoto(canvas: Canvas, photo: Bitmap, zoom: Float) {
         val fitX = bounds.width() / photo.width
         val fitY = bounds.height() / photo.height
-        val fit = if (contain) minOf(fitX, fitY) else maxOf(fitX, fitY)
+        val fit = maxOf(fitX, fitY)
         val scale = fit * (1f + .065f * zoom)
         val width = photo.width * scale
         val height = photo.height * scale

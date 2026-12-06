@@ -4,12 +4,12 @@
     <string name="ui_group_workspace">Desktop</string>
     <string name="ui_group_workspace_hint">Layout, dock, animations, widgets and folders</string>
     <string name="ui_group_personalization">Appearance</string>
-    <string name="ui_group_personalization_hint">Wallpapers and saved settings</string>
+    <string name="ui_group_personalization_hint">Saved settings and desktop previews</string>
     <string name="ui_group_misc">Other</string>
     <string name="ui_group_misc_hint">Blur updates and performance</string>
     <string name="ui_tile_icons_detail">Color &amp; glass</string>
     <string name="ui_tile_desktop_detail">Layout &amp; motion</string>
-    <string name="ui_tile_appearance_detail">Wallpapers &amp; profiles</string>
+    <string name="ui_tile_appearance_detail">Saved presets</string>
     <string name="ui_tile_other_detail">Blur updates</string>
     <string name="ui_tile_fps">%1$d FPS</string>
     <string name="ui_desktop_customize">Customize desktop</string>
@@ -46,6 +46,8 @@
     <string name="ui_color_tinted">Tinted</string>
     <string name="ui_coui_color_wallpaper">Match wallpaper color</string>
     <string name="ui_coui_off">Off</string>
+    <string name="ui_coui_on">On</string>
+    <string name="ui_reset_slider">Reset %1$s to default</string>
     <string name="ui_coui_icon_size">Icon size</string>
     <string name="ui_developer_music_island">Music island</string>
     <string name="ui_developer_diagnostics">Diagnostics</string>

@@ -20,7 +20,6 @@ import com.cosmod.launcherglass.util.LauncherIconPreview
 class SettingsProvider : ContentProvider() {
 
     private lateinit var prefs: SharedPreferences
-    private var desktopRequestAt=0L
     private val iconPreviewLock = Any()
     private var iconPreviewRequest: LauncherIconPreview.Request? = null
     private var iconPreviewResult: Bundle? = null
@@ -29,18 +28,12 @@ class SettingsProvider : ContentProvider() {
         SystemClock.elapsedRealtime() - it.time < LauncherIconPreview.TIMEOUT
     }
 
-    @Synchronized private fun desktopRequest(consume:Boolean):Boolean {
-        val now=android.os.SystemClock.elapsedRealtime()
-        if(!consume){desktopRequestAt=now;return true}
-        val pending=desktopRequestAt
-        desktopRequestAt=0L
-        return pending>0L && now-pending in 0L..60_000L
-    }
-
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
+        com.cosmod.launcherglass.util.StartupTrace.mark(ctx, "SettingsProvider initializing")
         prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         SettingsDefaults.initialize(ctx, prefs)
+        com.cosmod.launcherglass.util.StartupTrace.mark(ctx, "SettingsProvider ready")
         return true
     }
 
@@ -98,15 +91,15 @@ class SettingsProvider : ContentProvider() {
             }
             METHOD_SET_AUTO_APPEARANCE -> {
                 enforceCaller(allowLauncher=true)
-                val enabled=prefs.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1
-                bundle.putBoolean("enabled",enabled)
+                bundle.putBoolean("enabled",true)
                 var saved = true
-                if(enabled && extras!=null){
+                if(extras!=null){
                     val editor=prefs.edit()
                     var changed=false
                     for(key in com.cosmod.launcherglass.util.AutoIconStyle.defaults.keys){
                         if(key==com.cosmod.launcherglass.util.AutoIconStyle.ENGINE || !extras.containsKey(key))continue
-                        val value=extras.getInt(key).coerceIn(com.cosmod.launcherglass.util.AutoIconStyle.range(key))
+                        val requested=extras.getInt(key).coerceIn(AutoIconStyle.range(key))
+                        val value=if(key==AutoIconStyle.LOOK)AutoIconStyle.visibleLook(requested)else requested
                         if (prefs.getInt(key, com.cosmod.launcherglass.util.AutoIconStyle.defaults.getValue(key)) != value) changed = true
                         editor.putInt(key, value)
                     }
@@ -139,14 +132,6 @@ class SettingsProvider : ContentProvider() {
                     current?.let {"Theme #${it.id}"} ?: label)
                 bundle.putBoolean("restored",restored)
                 context!!.contentResolver.notifyChange(CONTENT_URI,null)
-            }
-            METHOD_OPEN_DESKTOP -> {
-                enforceCaller(allowLauncher=false)
-                bundle.putBoolean("pending",desktopRequest(false))
-            }
-            METHOD_CONSUME_DESKTOP -> {
-                enforceCaller(allowLauncher=true)
-                bundle.putBoolean("pending",desktopRequest(true))
             }
             METHOD_REPORT_ICON_APPEARANCE -> {
                 enforceCaller(allowLauncher = true)
@@ -201,7 +186,7 @@ class SettingsProvider : ContentProvider() {
                     }
                     for(base in scope.booleans){
                         val key=scope.key(base)
-                        bundle.putBoolean(key,prefs.getBoolean(key,prefs.getBoolean(base,SettingsDefaults.boolean(base))))
+                        bundle.putBoolean(key,prefs.getBoolean(key,SettingsDefaults.inheritedGlassBoolean(prefs,scope,base)))
                     }
                 }
                 bundle.putBoolean(KEY_PHOTO_WIDGET_BLUR,prefs.getBoolean(KEY_PHOTO_WIDGET_BLUR,false))
@@ -300,7 +285,14 @@ class SettingsProvider : ContentProvider() {
                 extras?.let { b ->
                     val editor = prefs.edit()
                     com.cosmod.launcherglass.util.AutoIconStyle.defaults.keys.forEach { key ->
-                        if (b.containsKey(key)) editor.putInt(key, b.getInt(key).coerceIn(com.cosmod.launcherglass.util.AutoIconStyle.range(key)))
+                        if (b.containsKey(key)) {
+                            val value=b.getInt(key).coerceIn(AutoIconStyle.range(key))
+                            editor.putInt(key,when(key){
+                                AutoIconStyle.ENGINE -> AutoIconStyle.DEFAULT_ENGINE
+                                AutoIconStyle.LOOK -> AutoIconStyle.visibleLook(value)
+                                else -> value
+                            })
+                        }
                     }
                     AutoIconStyle.switches.keys.forEach {key -> if(b.containsKey(key))editor.putBoolean(key,b.getBoolean(key))}
                     for(key in ModuleFeatures.keys)if(b.containsKey(key))editor.putBoolean(key,b.getBoolean(key))
@@ -451,8 +443,6 @@ class SettingsProvider : ContentProvider() {
         const val KEY_NATIVE_ICON_DARK = "native_icon_dark"
         const val KEY_NATIVE_FLUX_SUPPORT = "native_flux_support"
         const val METHOD_GET_ALL = "getAll"
-        const val METHOD_OPEN_DESKTOP = "openDesktopDesigner"
-        const val METHOD_CONSUME_DESKTOP = "consumeDesktopDesigner"
         const val METHOD_SET = "set"
         const val METHOD_SET_AUTO_APPEARANCE="setAutoAppearance"
         const val METHOD_WALLPAPER_CHANGED="wallpaperChanged"
@@ -565,6 +555,7 @@ class SettingsProvider : ContentProvider() {
         const val BLUR_STYLE_LIQUID = 1
         const val BLUR_STYLE_COLOR = 2
         const val BLUR_STYLE_KYANT = 3
+        const val BLUR_STYLE_CHRISTMAS = 4
         const val KEY_KYANT_WIDTH = "kyant_width"
         const val KEY_KYANT_DISTORTION = "kyant_distortion"
         const val KEY_KYANT_HIGHLIGHT = "kyant_highlight"

@@ -8,8 +8,9 @@ import java.io.File
 object LsposedScopeStatus {
     data class State(val enabled: Boolean, val launcherSelected: Boolean)
     // Overlapping Activity lifetimes must not truncate another reader's mmap-backed snapshot.
-    @Synchronized fun read(context: Context): State? {
-        val folder=File(context.cacheDir,"lsposed-status").apply { mkdirs() }
+    @Synchronized fun read(context: Context, timeoutSeconds: Long? = null): State? {
+        val process = android.app.Application.getProcessName().substringAfter(':', "main")
+        val folder=File(context.cacheDir,"lsposed-status-$process").apply { mkdirs() }
         val copy=File(folder,"scope.db")
         val source="/data/adb/lspd/config/modules_config.db"
         fun quote(path:String)="'"+path.replace("'","'\\''")+"'"
@@ -22,7 +23,7 @@ object LsposedScopeStatus {
                 file.writeBytes(byteArrayOf())
                 commands.add("if [ -f ${quote(source+suffix)} ]; then cat ${quote(source+suffix)} > ${quote(file.path)}; fi")
             }
-            if(!SuUtil.execute(commands.joinToString("; "))) return null
+            if(!SuUtil.execute(commands.joinToString("; "), timeoutSeconds)) return null
             SQLiteDatabase.openDatabase(copy.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
                 val tables=mutableSetOf<String>()
                 db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'",null).use { while(it.moveToNext())tables.add(it.getString(0)) }

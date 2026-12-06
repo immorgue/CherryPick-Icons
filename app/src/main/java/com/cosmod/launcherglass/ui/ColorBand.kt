@@ -7,8 +7,8 @@ import kotlin.math.roundToInt
 
 /** The catalog slider over a color-picker gradient. */
 internal class ColorBand(context: Context, val component: Int, compact: Boolean = false,
-    insetDp: Float = 20f, forceDark: Boolean = false
-) : CouiSlider(context, heightDp = if (compact) 48 else 56,
+    insetDp: Float = 20f, forceDark: Boolean = false, heightDp: Int = if (compact) 48 else 56
+) : CouiSlider(context, heightDp = heightDp,
     insetDp = (insetDp - 8f).coerceAtLeast(4f), forceDark = forceDark) {
     var monochrome = false
         set(value) {
@@ -30,11 +30,19 @@ internal class ColorBand(context: Context, val component: Int, compact: Boolean 
     }
 
     fun setColor(hue: Int, saturation: Int, brightness: Int) {
-        this.hue = hue.coerceIn(0, 360)
-        this.saturation = saturation.coerceIn(0, 100)
-        this.brightness = brightness.coerceIn(0, 100)
+        val h=hue.coerceIn(0,360)
+        val s=saturation.coerceIn(0,100)
+        val b=brightness.coerceIn(0,100)
+        val changed=gradient==null || when(component) {
+            0 -> false
+            1 -> h != this.hue || b != this.brightness
+            else -> h != this.hue || s != this.saturation
+        }
+        this.hue=h
+        this.saturation=s
+        this.brightness=b
         value = when (component) { 0 -> this.hue; 1 -> this.saturation; else -> this.brightness }.toFloat()
-        updateGradient()
+        if(changed)updateGradient()
     }
 
     private fun updateGradient() {

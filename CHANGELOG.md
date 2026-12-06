@@ -1,5 +1,39 @@
 # Изменения
 
+## v0.3.3
+
+### Русский
+
+Экспериментальное обновление. Изменения с v0.3.273.
+
+- Новый режим стекла Christmas.
+- Анимированный снег на иконках.
+- Переработаны навигация и настройки COUI.
+- Оптимизирована отрисовка при участии @younboi.
+
+### English
+
+Experimental update. Changes since v0.3.273.
+
+- New Christmas glass mode.
+- Animated snow on icons.
+- Redesigned COUI navigation and settings.
+- Rendering optimizations with help from @younboi.
+
+## v0.3.281 Beta
+
+### Русский
+
+- Новый материал Christmas для иконок, папок, дока и виджетов. Настраиваются иней, трещины, цвет льда и преломление.
+- Во всех материалах доступно свечение Bloom с настройками силы, распространения и слоя.
+- Настройки оформления объединены в Auto. В Appearance можно сохранять, импортировать и экспортировать пресеты с превью рабочего стола.
+
+### English
+
+- Added Christmas glass for icons, folders, the dock, and widgets, with adjustable frost, cracks, ice color, and refraction.
+- Bloom is available in all materials, with adjustable intensity, spread, and layer selection.
+- Consolidated appearance settings into Auto. Appearance now saves, imports, and exports presets with home screen previews.
+
 ## v0.3.273 Beta
 
 ### Русский

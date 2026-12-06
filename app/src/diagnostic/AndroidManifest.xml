@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="org.lsposed.manager" />
+        <package android:name="io.github.lsposed.manager" />
+        <package android:name="com.android.launcher3" />
+        <package android:name="com.coloros.launcher" />
+    </queries>
+    <application android:name=".diagnostic.DiagnosticApplication">
+        <activity android:name=".ui.MainActivity" android:exported="true" tools:node="replace">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/json" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".diagnostic.StartupDiagnosticsActivity"
+            android:exported="true"
+            android:label="@string/startup_diagnostics_title"
+            android:process=":startup_diagnostics"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".diagnostic.NativeGraphicsProbe"
+            android:exported="false"
+            android:process=":startup_native_probe" />
+    </application>
+</manifest>

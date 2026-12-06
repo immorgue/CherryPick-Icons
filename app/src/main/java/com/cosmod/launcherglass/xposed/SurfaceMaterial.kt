@@ -158,7 +158,19 @@ internal object SurfaceMaterial {
         // a narrow rim, with no extra inner bevel or rounded lens.
         val contourMask=if(!drawContour && path!=null && !path.isEmpty)
             shape(bounds,radius,path,pathFingerprint=pathFingerprint,identity=null,view=view).mask else shape.mask
-        val rimlessStyle=style.withoutEdgeHighlight()
+        val footprint=local ?: RectF(bounds)
+        val metrics=view.resources.displayMetrics
+        val rimlessStyle=style.withoutEdgeHighlight().let {
+            if (it.christmas==null) it else {
+                val owner=folderPreviewSource ?: view
+                val item=owner.tag
+                val itemId=item?.let { tag -> (NativeIconAccess.field(tag,"id") as? Number)?.toLong() }
+                val widgetId=(owner as? android.appwidget.AppWidgetHostView)?.appWidgetId
+                val identity=widgetId?.takeIf { id -> id>0 } ?: itemId?.takeIf { id -> id>=0 }?.hashCode()
+                    ?: (owner.javaClass.name.hashCode()*31 + owner.id)
+                it.copy(christmasScale=bounds.width().toFloat()/shape.mask.width,christmasIdentity=identity)
+            }
+        }
         val plateStyle=if (style.widgetRefraction && style.liquid && style.kyant?.needsBackdrop == true &&
             (nativeMask != null || (path != null && !path.isEmpty)))
             rimlessStyle.copy(cornerField=GlassGeometry.contourField(contourMask)) else rimlessStyle
@@ -166,10 +178,8 @@ internal object SurfaceMaterial {
             if(decorate)contour(target,bounds,radius,path,nativeMask.takeIf {drawContour || path==null},
                 style,nativeShape,pathFingerprint)
         }
-        val footprint=local ?: RectF(bounds)
         if(canvas.isHardwareAccelerated && !TransitionCapture.captures(canvas) && NativeSurfaceLive.materialSource==null && !ForeignDraw.isForeign(view))
             ParentBackdrop.record(view,identity,footprint,contourMask,radius,plateStyle,decorate)
-        val metrics=view.resources.displayMetrics
         if(!style.colorOnly && (TransitionCapture.captures(canvas) || NativeSurfaceLive.materialSource!=null)){
             val capturedBounds=Rect(bounds)
             val resting=RectF(footprint)
@@ -193,7 +203,8 @@ internal object SurfaceMaterial {
                         val rect=Rect(0,0,shape.mask.width,shape.mask.height)
                         IconMaterialRenderer.draw(target,rect,shape.mask,emptyGlyph,plateColor,style.opacity*255/100,!decorate,
                             image,source,null,decorate,plateStyle,contourMask){out,area,blurred ->
-                            if(!blurred)clearPlate(out,area,shape.mask,plateColor,style.opacity*255/100,decorate)
+                            if(!blurred)clearPlate(out,area,shape.mask,MaterialFinish.liftColor(plateColor,style.finish.shaderBloom),
+                                style.opacity*255/100,decorate && style.christmas==null)
                         }
                     }finally{target.restoreToCount(plateSave)}
                     drawRims(target)
@@ -220,7 +231,8 @@ internal object SurfaceMaterial {
                     style.opacity*255/100,!decorate,wallpaper,source,
                     IconMaterialRenderer.Binding(view,identity,RectF(footprint),metrics.widthPixels,metrics.heightPixels,alpha=alpha,
                         foreign=ForeignDraw.isForeign(view) || TransitionCapture.renderingSnapshot),decorate,plateStyle,contourMask) {target,rect,blurred ->
-                    if(!blurred)clearPlate(target,rect,shape.mask,plateColor,style.opacity*255/100,decorate)
+                    if(!blurred)clearPlate(target,rect,shape.mask,MaterialFinish.liftColor(plateColor,style.finish.shaderBloom),
+                        style.opacity*255/100,decorate && style.christmas==null)
                 }
             }finally{canvas.restoreToCount(plateSave)}
             drawRims(canvas)
@@ -248,7 +260,8 @@ internal object SurfaceMaterial {
     }
     private fun highlight(style:GlassStyle):Int = when {
         !style.liquid || style.colorOnly -> 0
-        PrefsHelper.iconPalette.autoLook>=0 || style.folderBackdrop==FolderBackdrop.TRANSPARENT -> PrefsHelper.kyant.highlight
+        style.folder -> style.kyant?.highlight ?: 0
+        PrefsHelper.iconPalette.autoLook>=0 -> PrefsHelper.kyant.highlight
         else -> style.kyant?.highlight ?: 0
     }
     private fun stroke()=if(PrefsHelper.iconStroke)PrefsHelper.strokeOpacity else 0
@@ -282,7 +295,7 @@ internal object SurfaceMaterial {
     }
     fun contour(canvas:Canvas,bounds:Rect,radius:Float,path:Path?,nativeMask:Bitmap?,style:GlassStyle,
         nativeShape:android.graphics.drawable.Drawable?=null,pathFingerprint:Long?=null,alpha:Float=1f) {
-        if(bounds.isEmpty || alpha<=0f || (stroke()<=0 && highlight(style)<=0))return
+        if(style.christmas!=null || bounds.isEmpty || alpha<=0f || (stroke()<=0 && highlight(style)<=0))return
         // Keep the wallpaper sample small. Only the cached rim uses the
         // physical plate resolution, so the edge stays sharp independently.
         val mask=shape(bounds,radius,path,native=nativeShape,nativeMask=nativeMask,
@@ -290,6 +303,7 @@ internal object SurfaceMaterial {
         drawRims(canvas,bounds,mask,style,alpha)
     }
     fun drawRims(canvas:Canvas,bounds:Rect,mask:Bitmap,style:GlassStyle,alpha:Float=1f) {
+        if(style.christmas!=null)return
         val stroke=stroke()
         val highlight=highlight(style)
         if(stroke<=0 && highlight<=0)return

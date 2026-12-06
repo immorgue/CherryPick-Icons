@@ -1,5 +1,8 @@
 package com.cosmod.launcherglass.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.*
@@ -21,15 +24,19 @@ internal class ModuleAppearancePreview(
     private val iconGrid: Boolean = false,
     private val materialMode: Int? = null,
     private val materialSample: Boolean = false,
-    private val automaticLook: Int? = null
+    private val automaticLook: Int? = null,
+    private val frozenSettings: Map<String, *>? = null
 ) : View(context) {
     private data class Request(val source:Bitmap,val processing:ScopedGlassSettings.Processing,val gpu:Boolean)
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val iconOutline = Path()
-    private val node=RenderNode("CherryPick.settingsPreview")
+    private var node=RenderNode("CherryPick.settingsPreview")
+    private var outgoing:RenderNode?=null
+    private var transition:ValueAnimator?=null
     private val dockRenderer=DockRenderer()
     private val emptyGlyph=Bitmap.createBitmap(1,1,Bitmap.Config.ARGB_8888)
     private val widgetMasks = android.util.LruCache<Pair<Int, Int>, Bitmap>(4)
+    private var iconSnow: WeatherSnow.Texture? = null
     private val widgetInk = Paint(Paint.ANTI_ALIAS_FLAG)
     private val photoPlaceholder by lazy { requireNotNull(context.getDrawable(R.drawable.ic_module_image)).mutate() }
     private val defaultFolderMask by lazy {
@@ -42,6 +49,7 @@ internal class ModuleAppearancePreview(
     private var wallpaper:Bitmap?=null
     private var processed:Map<Request,Bitmap> = emptyMap()
     private var pending:Set<Request> = emptySet()
+    private var canPrepareBackdrop=true
     private var paletteOverride:IconPalette?=null
     private var dirty=true
     private var surfaceCorner: Float? = null
@@ -77,6 +85,32 @@ internal class ModuleAppearancePreview(
         redraw()
     }
     fun refresh(){paletteOverride=null;redraw()}
+    fun animateMaterialChange(){
+        if(!isAttachedToWindow || !node.hasDisplayList() || !ValueAnimator.areAnimatorsEnabled())return
+        transition?.cancel()
+        val previous=node
+        outgoing=previous
+        node=RenderNode("CherryPick.settingsPreview")
+        transition=ValueAnimator.ofFloat(1f,0f).apply {
+            duration=235L
+            interpolator=android.view.animation.PathInterpolator(.22f,.4f,.28f,1f)
+            addUpdateListener {previous.alpha=it.animatedValue as Float;invalidate()}
+            addListener(object:AnimatorListenerAdapter(){
+                override fun onAnimationEnd(animation:Animator){
+                    outgoing=null
+                    transition=null
+                    invalidate()
+                }
+            })
+            start()
+        }
+        dirty=true
+    }
+
+    override fun onDetachedFromWindow(){
+        transition?.cancel()
+        super.onDetachedFromWindow()
+    }
     fun setCornerRadius(radius: Float) {
         if (surfaceCorner == radius) return
         surfaceCorner = radius
@@ -84,8 +118,12 @@ internal class ModuleAppearancePreview(
     }
     fun setPaletteOverride(value:IconPalette){paletteOverride=value;redraw()}
     private fun redraw(){dirty=true;invalidate();onPreviewChanged?.invoke()}
-    private fun n(key:String)=prefs.getInt(key,SettingsDefaults.integer(key))
-    private fun b(key:String)=prefs.getBoolean(key,SettingsDefaults.boolean(key))
+    private fun n(key:String)=number(key,SettingsDefaults.integer(key))
+    private fun b(key:String)=flag(key,SettingsDefaults.boolean(key))
+    private fun number(key:String,default:Int)=if(frozenSettings==null)prefs.getInt(key,default)
+        else frozenSettings[key] as? Int ?: default
+    private fun flag(key:String,default:Boolean)=if(frozenSettings==null)prefs.getBoolean(key,default)
+        else frozenSettings[key] as? Boolean ?: default
     private fun desktopFeature(key:String)=b(ModuleFeatures.DESKTOP) && b(key)
 
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){dirty=true}
@@ -96,6 +134,19 @@ internal class ModuleAppearancePreview(
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
             configureMaterials()
             scene(Canvas(it))
+        }
+    }
+
+    fun capturePreset(w:Int,h:Int,ready:(Bitmap)->Unit) {
+        val first=tileBitmap(w,h)
+        if(pending.isEmpty()){ready(first);return}
+        onPreviewChanged={
+            if(pending.isEmpty()){
+                onPreviewChanged=null
+                canPrepareBackdrop=false
+                first.recycle()
+                ready(tileBitmap(w,h))
+            }
         }
     }
 
@@ -115,12 +166,14 @@ internal class ModuleAppearancePreview(
             dirty=false
         }
         canvas.drawRenderNode(node)
+        outgoing?.let(canvas::drawRenderNode)
     }
 
     // The Activity and the injected launcher have separate process state.
     // Initialise only the material values here, without installing hooks.
     private fun configureMaterials(){
-        val nativeShape=prefs.getString(FolderPreviewShape.KEY,null)
+        val nativeShape=if(frozenSettings==null)prefs.getString(FolderPreviewShape.KEY,null)
+            else frozenSettings[FolderPreviewShape.KEY] as? String
         if(nativeShape!=folderShapeSource){
             folderShapeSource=nativeShape
             folderMask = nativeShape?.let { encoded -> runCatching {
@@ -129,16 +182,16 @@ internal class ModuleAppearancePreview(
             }.getOrNull() }
         }
         val dark=com.cosmod.launcherglass.util.IconColorTheme.isDark(n(Keys.KEY_ICON_COLOR_THEME),
-            prefs.getBoolean(Keys.KEY_NATIVE_ICON_DARK,IconPalette.isSystemDark(context)))
+            flag(Keys.KEY_NATIVE_ICON_DARK,IconPalette.isSystemDark(context)))
         val keys=Keys.colorKeys(dark)
         val clear=n(Keys.KEY_ICON_APPEARANCE)==0
         val appearance = Bundle().apply {
-            AutoIconStyle.defaults.forEach { (key, fallback) -> putInt(key, prefs.getInt(key, fallback)) }
-            AutoIconStyle.switches.forEach { (key, fallback) -> putBoolean(key, prefs.getBoolean(key, fallback)) }
+            AutoIconStyle.defaults.forEach { (key, fallback) -> putInt(key, number(key, fallback)) }
+            AutoIconStyle.switches.forEach { (key, fallback) -> putBoolean(key, flag(key, fallback)) }
             automaticLook?.let { putInt(AutoIconStyle.ENGINE,1);putInt(AutoIconStyle.LOOK,it) }
         }
         val bundle=Bundle().apply {
-            for((key,value) in prefs.all)when(value){is Int->putInt(key,value);is Boolean->putBoolean(key,value)}
+            for((key,value) in frozenSettings ?: prefs.all)when(value){is Int->putInt(key,value);is Boolean->putBoolean(key,value)}
             if(getBoolean(WidgetSettingsKeys.own))for(base in WidgetSettingsKeys.integers){
                 val key=WidgetSettingsKeys.key(base)
                 if(!containsKey(key))putInt(key,SettingsDefaults.inheritedGlassInteger(prefs,WidgetSettingsKeys,base))
@@ -146,7 +199,7 @@ internal class ModuleAppearancePreview(
         }
         widgetKyant=WidgetGlassSettings.kyantOverride(bundle)
         PrefsHelper.iconPalette=(paletteOverride ?: AutoIconPalette.resolve(context, appearance,
-            prefs.getBoolean(Keys.KEY_NATIVE_ICON_DARK,IconPalette.isSystemDark(context))) ?: IconPalette.resolve(context,n(Keys.KEY_COLOR_MODE),n(keys[0]),n(keys[1]),
+            flag(Keys.KEY_NATIVE_ICON_DARK,IconPalette.isSystemDark(context))) ?: IconPalette.resolve(context,n(Keys.KEY_COLOR_MODE),n(keys[0]),n(keys[1]),
             if(clear)n(Keys.KEY_CLEAR_BRIGHTNESS)else n(keys[2]),dark,clear))
             .let { CustomIconTone.apply(it, bundle) }
             .copy(logoOverride = com.cosmod.launcherglass.util.LogoColor.read(bundle))
@@ -168,7 +221,7 @@ internal class ModuleAppearancePreview(
         val lightening=if(tone)n(Keys.KEY_BLUR_LIGHTENING)else 50
         PrefsHelper.bgOpacity=if(tone)n(Keys.KEY_BG_OPACITY)else 0
         PrefsHelper.iconPalette.takeIf { it.autoLook >= 0 }?.let {
-            PrefsHelper.bgOpacity=AutoIconStyle.opacity(it.autoLook,it.autoDark)
+            PrefsHelper.bgOpacity=AutoIconStyle.opacity(appearance,it.autoLook,it.autoDark)
         }
         PrefsHelper.blurStyle=materialMode ?: MaterialMode.normalize(n(Keys.KEY_BLUR_STYLE))
         PrefsHelper.blurRadius=if(b(Keys.KEY_BLUR_RADIUS_ENABLED))n(Keys.KEY_BLUR_RADIUS)else if(materialSample)20 else 0
@@ -182,30 +235,39 @@ internal class ModuleAppearancePreview(
         PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(vibrancy,PrefsHelper.iconPalette)
         PrefsHelper.kyant=KyantOptics.read(bundle)
         if(PrefsHelper.iconPalette.autoLook>=0){
-            // Automatic presets do not overwrite or inherit the custom color/blur controls.
-            PrefsHelper.blurStyle=AutoIconStyle.materialMode(appearance.getInt(AutoIconStyle.MATERIAL,1),android.os.Build.VERSION.SDK_INT>=33)
+            PrefsHelper.blurStyle=materialMode ?: AutoIconStyle.materialMode(appearance.getInt(AutoIconStyle.MATERIAL,1),android.os.Build.VERSION.SDK_INT>=33)
             PrefsHelper.blurRadius=AutoIconStyle.blurRadius(appearance)
             PrefsHelper.kyant=KyantOptics.forAutomaticIcons(appearance,bundle)
-            saturation=100
-            PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(100,PrefsHelper.iconPalette)
+            saturation=AutoIconStyle.plateSaturation(appearance)
+            PrefsHelper.blurColorFilter=PrefsHelper.backdropFilter(AutoIconStyle.backdropVibrancy(appearance),PrefsHelper.iconPalette)
         }
         val auto=PrefsHelper.iconPalette.autoLook>=0
+        PrefsHelper.christmas=ChristmasGlass.read(appearance)
+        val snow = if (AutoIconStyle.enabled(appearance, AutoIconStyle.ICON_SNOW)) WeatherSnow.load(context) else null
+        if (iconSnow != null && snow == null && frozenSettings == null) WeatherSnow.stop()
+        iconSnow = snow
+        val christmas=PrefsHelper.blurStyle==MaterialMode.CHRISTMAS
+        if(christmas)PrefsHelper.blurRadius=PrefsHelper.christmas.blurRadius
         PrefsHelper.glassFinish=GlassFinish(
-            MaterialMode.blurTransparency(PrefsHelper.blurStyle,auto,b(Keys.KEY_DEVELOPER_MODE),n(Keys.KEY_BLUR_TRANSPARENCY)),
-            (auto || b(Keys.KEY_DEVELOPER_MODE)) && android.os.Build.VERSION.SDK_INT>=33 && b(Keys.KEY_HAZE_ENABLED))
+            MaterialMode.blurTransparency(PrefsHelper.blurStyle,auto,b(Keys.KEY_DEVELOPER_MODE),n(Keys.KEY_BLUR_TRANSPARENCY),
+                AutoIconStyle.value(appearance,AutoIconStyle.TRANSPARENCY)),
+            (auto || b(Keys.KEY_DEVELOPER_MODE)) && android.os.Build.VERSION.SDK_INT>=33 && b(Keys.KEY_HAZE_ENABLED),
+            AutoIconStyle.bloomStrength(appearance),AutoIconStyle.value(appearance,AutoIconStyle.BLOOM_SPREAD),
+            AutoIconStyle.value(appearance,AutoIconStyle.BLOOM_LAYER))
         FolderSettings.updateFolder(bundle)
         DockSettings.update(bundle)
         iconGlass=GlassStyle.icons().copy(plateColor=PrefsHelper.plateColor(PrefsHelper.iconPalette.background,saturation))
-        iconProcessing=ScopedGlassSettings.Processing(iconGlass.radius,PrefsHelper.blurQuality,if(auto)100 else vibrancy,
-            if(auto)AutoIconStyle.blurBrightness(appearance) else lightening,
-            iconGlass.liquid,iconGlass.kyant!=null,iconGlass.finish.transparency)
+        iconProcessing=ScopedGlassSettings.Processing(iconGlass.radius,PrefsHelper.blurQuality,if(auto)AutoIconStyle.backdropVibrancy(appearance) else vibrancy,
+            if(christmas && auto)AutoIconStyle.christmasBlurLightening(appearance)
+            else if(auto)AutoIconStyle.blurBrightness(appearance) else lightening,
+            iconGlass.liquid,iconGlass.kyant!=null,if(christmas)PrefsHelper.glassFinish.transparency else iconGlass.finish.transparency)
     }
 
     private fun backdrop(canvas:Canvas,processing:ScopedGlassSettings.Processing):Bitmap? {
         val raw=wallpaper ?: return null
         val request=Request(raw,processing,PrefsHelper.gpuEffects)
         processed[request]?.let {return WallpaperHelper.forCanvas(it,canvas)}
-        if(request !in pending){
+        if(canPrepareBackdrop && request !in pending){
             pending=pending+request
             worker.execute {
                 val image=runCatching {prepareWallpaper(request)}.getOrNull()
@@ -213,8 +275,8 @@ internal class ModuleAppearancePreview(
                     pending=pending-request
                     if(image!=null){
                         if(wallpaper===request.source)processed=(processed+ (request to image)).entries.takeLastEntries(4)
-                        redraw()
                     }
+                    if(image!=null || frozenSettings!=null)redraw()
                 }
             }
         }
@@ -267,6 +329,10 @@ internal class ModuleAppearancePreview(
                 "widget_clock" -> drawStatusWidget(canvas, w, h, WidgetKind.CLOCK)
                 "widget_weather" -> drawStatusWidget(canvas, w, h, WidgetKind.WEATHER)
                 "folders" -> drawFolders(canvas,w,h)
+                "preset_desktop" -> {
+                    drawIconGrid(canvas,w,h*.79f)
+                    drawDock(canvas,w,h,h*.87f,edge)
+                }
                 "app_icon" -> {
                     val bounds = appIconBounds()
                     val native = launcherIcon
@@ -276,8 +342,9 @@ internal class ModuleAppearancePreview(
                 "tile_icons" -> {
                     val size = minOf(h * .65f, w * .33f)
                     val y = (h - size) / 2
-                    for (index in 0 until minOf(2, icons.size)) {
-                        val x = w / 2 + (index - 1) * size + (index - .5f) * w * .10f
+                    val count = minOf(2, icons.size)
+                    for (index in 0 until count) {
+                        val x = (w - size) / 2 + (index - (count - 1) / 2f) * (size + w * .10f)
                         drawIcon(canvas, RectF(x, y, x + size, y + size), index)
                     }
                 }
@@ -365,7 +432,8 @@ internal class ModuleAppearancePreview(
         }
     }
 
-    private fun iconMaterialEnabled() = if (materialSample) materialMode != null else b(Keys.KEY_ENABLED) && b(ModuleFeatures.ICONS)
+    private fun iconMaterialEnabled() = if (materialSample) materialMode != null || automaticLook != null
+        else b(Keys.KEY_ENABLED) && b(ModuleFeatures.ICONS)
 
     private fun drawIconLayers(canvas: Canvas, bounds: RectF, sample: AppearanceIcons.Sample) {
         var processedGlyph = false
@@ -384,14 +452,16 @@ internal class ModuleAppearancePreview(
     }
 
     private fun drawProcessedIcon(canvas: Canvas, bounds: RectF, icon: ProcessedIcon) {
-        val iconBackdrop=if(PrefsHelper.iconPalette.autoLook>=0)b(AutoIconStyle.BACKGROUND) else b(Keys.KEY_BLUR_ENABLED)
+        val iconBackdrop=iconGlass.christmas!=null || if(PrefsHelper.iconPalette.autoLook>=0)b(AutoIconStyle.BACKGROUND) else b(Keys.KEY_BLUR_ENABLED)
         val image=if((materialSample || iconBackdrop) && !IconMaterialRenderer.clearGlass(iconGlass))backdrop(canvas,iconProcessing)else null
         val source=image?.let {footprint(it,bounds)}
         val plateColor=if(image!=null)PrefsHelper.plateColor(icon.bgColor,saturation)else icon.bgColor
         val adjusted = if (scope == "app_icon") IconLogoTransform.apply(icon, logoPlacement) else icon
         val style = if (scope == "app_icon") iconGlass.copy(extendedLens = icon.plateMaskBitmap.width != icon.plateMaskBitmap.height)
             else iconGlass
-        IconMaterialRenderer.drawIcon(canvas, bounds.toRect(), adjusted, plateColor, style.opacity, image, source, style = style)
+        if (iconSnow != null) WeatherSnow.observe(this)
+        IconMaterialRenderer.drawIcon(canvas, bounds.toRect(), adjusted, plateColor, style.opacity, image, source,
+            style = style, snow = iconSnow)
     }
 
     private fun tintGlyph(glyph: Bitmap): Bitmap {
@@ -541,7 +611,8 @@ internal class ModuleAppearancePreview(
         val alpha=style.opacity*255/100
         val rect=bounds.toRect()
         IconMaterialRenderer.draw(canvas,rect,mask,emptyGlyph,color,alpha,false,image,image?.let {footprint(it,bounds)},style=style.withoutEdgeHighlight()){target,rect,blurred ->
-            if(!blurred)SurfaceMaterial.clearPlate(target,rect,mask,color,alpha,true)
+            if(!blurred)SurfaceMaterial.clearPlate(target,rect,mask,MaterialFinish.liftColor(color,style.finish.shaderBloom),
+                alpha,style.christmas==null)
         }
         SurfaceMaterial.drawRims(canvas,rect,mask,style)
     }

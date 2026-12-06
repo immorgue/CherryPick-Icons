@@ -15,9 +15,9 @@ internal object CustomIconTone {
     fun glyphBrightnessKey(clear: Boolean): String = if (clear) CLEAR_BRIGHTNESS else BRIGHTNESS
 
     fun apply(palette: IconPalette, enabled: Boolean, number: (String) -> Int): IconPalette {
-        if (!palette.custom || palette.autoLook >= 0) return palette
+        if (!palette.custom) return palette
         val clear = palette.clear
-        val base = if (clear) palette.copy(clearBackdropBrightness = number(BACKDROP_BRIGHTNESS).coerceIn(0, 100)) else palette
+        val base = if (clear && palette.autoLook<0) palette.copy(clearBackdropBrightness = number(BACKDROP_BRIGHTNESS).coerceIn(0, 100)) else palette
         if (!enabled) return base
         val hue = if (clear) 0 else number(HUE).coerceIn(0, 360)
         val saturation = if (clear) 0 else number(SATURATION).coerceIn(0, 100)
@@ -27,7 +27,7 @@ internal object CustomIconTone {
     }
 
     fun apply(palette: IconPalette, settings: Bundle): IconPalette =
-        apply(palette, settings.getBoolean(ENABLED)) { key ->
+        apply(palette, settings.getBoolean(if(palette.autoLook>=0)AutoIconStyle.LOGO_COLOR else ENABLED)) { key ->
             settings.getInt(key, if (key == HUE || key == SATURATION) 0 else 100)
         }
 

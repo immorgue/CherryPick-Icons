@@ -106,7 +106,7 @@ internal object ParentBackdrop {
                 else if(plate.radius>.001f)
                 (plate.radius/minOf(plate.bounds.width(),plate.bounds.height())).coerceIn(0f,.5f)
                 else GlassGeometry.rounding(plate.mask)
-            renderer?.update(image,white,source,w,h,null,rounding,plate.style,box=plate.box)
+            renderer?.update(image,white,source,w,h,null,rounding,plate.style.copy(finish=plate.style.finish.copy(bloom=0)),box=plate.box)
         }else null
         var material:Shader=lens ?: GlassGeometry.wallpaperShader(image).apply {
             setLocalMatrix(Matrix().apply {setRectToRect(source,local,Matrix.ScaleToFit.FILL)})

@@ -3,12 +3,11 @@ package com.cosmod.launcherglass.ui
 import android.content.Context
 import android.graphics.Bitmap
 
-/** Carousel and profiles depend on capabilities, never on a vendor database. */
+/** Read-only wallpaper sources for previews and automatic profile matching. */
 internal interface SystemThemeSource {
     fun available(context:Context):Boolean
     fun load(context:Context):List<ThemeCatalog.Theme>
     fun thumbnail(context:Context,theme:ThemeCatalog.Theme):Bitmap?
-    fun preview(context:Context,theme:ThemeCatalog.Theme):Boolean
 }
 internal object ThemeCatalog {
     data class Theme(val id:Int,val rank:Int,val current:Boolean,val thumbnail:String,val wallpaper:String,
@@ -24,6 +23,4 @@ internal object ThemeCatalog {
     }
     fun thumbnail(context:Context,theme:Theme)=
         (if(theme.source=="oplus")OplusThemeSource else AndroidWallpaperSource).thumbnail(context,theme)
-    fun preview(context:Context,theme:Theme)=
-        (if(theme.source=="oplus")OplusThemeSource else AndroidWallpaperSource).preview(context,theme)
 }

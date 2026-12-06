@@ -12,14 +12,30 @@ internal class SettingsNavigation(saved:IntArray?=null) {
         saved?.takeLast(32)?.mapNotNull {SettingsScreen.entries.getOrNull(it)}?.let(::addAll)
         if(isEmpty())add(SettingsScreen.HOME)
     }
-    val current get()=history.last()
+    private var preview:SettingsScreen?=null
+    val committed get()=history.last()
+    val current get()=preview ?: committed
+    val previewing get()=preview!=null
     val canGoBack get()=history.size>1
-    fun open(screen:SettingsScreen):Boolean {
+    fun previewTab(screen:SettingsScreen):Boolean {
         if(current==screen)return false
-        history.add(screen)
-        if(history.size>32)history.removeAt(0)
+        preview=screen.takeUnless {it==committed}
         return true
     }
-    fun back():Boolean {if(!canGoBack)return false;history.removeAt(history.lastIndex);return true}
+    fun open(screen:SettingsScreen):Boolean {
+        val changed=current!=screen
+        preview=null
+        if(committed!=screen){
+            history.add(screen)
+            if(history.size>32)history.removeAt(0)
+        }
+        return changed
+    }
+    fun back():Boolean {
+        if(previewing){preview=null;return true}
+        if(!canGoBack)return false
+        history.removeAt(history.lastIndex)
+        return true
+    }
     fun save()=history.map {it.ordinal}.toIntArray()
 }

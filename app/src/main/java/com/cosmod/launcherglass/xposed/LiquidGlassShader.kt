@@ -51,6 +51,7 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             previousStyle=style;previousWidth=width;previousHeight=height;previousRounding=rounding;previousBox=box
         }
         shader.setFloatUniform("crop",source.left,source.top,source.width(),source.height())
+        wallpaperGlow(style,source.width()/width,source.height()/height)
         if(stateless || !filterSet || previousFilter!==filter){
             colors(filter)
             previousFilter=filter;filterSet=true
@@ -65,8 +66,15 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
         geometry(width,height,rounding,style,box,depthEffect)
         shader.setFloatUniform("origin",margin,margin)
         shader.setFloatUniform("limit",wrapperW.toFloat(),wrapperH.toFloat())
+        wallpaperGlow(style,1f,1f)
         colors(filter)
         return shader
+    }
+    private fun wallpaperGlow(style:GlassStyle,scaleX:Float,scaleY:Float){
+        val strength=style.finish.wallpaperBloom*.01f
+        val spread=android.content.res.Resources.getSystem().displayMetrics.density*style.finish.bloomSpread*.08f
+        shader.setFloatUniform("wallpaperBloom",strength)
+        shader.setFloatUniform("wallpaperSpread",spread*scaleX,spread*scaleY)
     }
     private fun geometry(width:Int,height:Int,rounding:Float,style:GlassStyle,box:GlassGeometry.MaskBox,depthEffect:Boolean=false){
         val edge=minOf(width,height).toFloat()
@@ -150,6 +158,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
             uniform float kyantVibrancy;
             uniform float kyantDepth;
             uniform float widgetRefraction;
+            uniform float wallpaperBloom;
+            uniform float2 wallpaperSpread;
             uniform float4 rowR;
             uniform float4 rowG;
             uniform float4 rowB;
@@ -232,6 +242,24 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                     return edge.xy*t*t*(3.0-2.0*t)*kyantAmount*.035*kyantDispersion;
                 return edge.xy*t*t*min(kyantAmount*.22,min(size.x,size.y)*.025)*kyantDispersion;
             }
+            float bloomHighlight(float3 rgb) {
+                return mix(dot(rgb,float3(.2126,.7152,.0722)),max(rgb.r,max(rgb.g,rgb.b)),.4);
+            }
+            float3 bloomTap(float2 q){
+                half4 sample=backdrop.eval(q);
+                return float3(sample.rgb)*smoothstep(.53,.89,bloomHighlight(float3(sample.rgb)));
+            }
+            half4 wallpaperGlow(half4 sample,float2 q,float2 low,float2 high){
+                if(wallpaperBloom<=0.)return sample;
+                float3 rgb=float3(sample.rgb)/max(float(sample.a),.0001);
+                float lift=smoothstep(.44,.79,bloomHighlight(rgb))*.68;
+                float2 axis=wallpaperSpread*float2(.92,.39);
+                float2 other=wallpaperSpread*float2(-.39,.92);
+                float3 halo=(bloomTap(clamp(q+axis,low,high))+bloomTap(clamp(q-axis,low,high))
+                    +bloomTap(clamp(q+other,low,high))+bloomTap(clamp(q-other,low,high)))*.105;
+                rgb+=(1.-rgb)*clamp((float3(lift)+halo)*wallpaperBloom,0.,1.);
+                return half4(half3(rgb*sample.a),sample.a);
+            }
             half4 dispersed(float2 q,float2 spread,float2 low,float2 high) {
                 half4 c=backdrop.eval(clamp(q,low,high));
                 if(dot(spread,spread)>.0001){
@@ -239,6 +267,9 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                     c.b=backdrop.eval(clamp(q-spread,low,high)).b;
                 }
                 return c;
+            }
+            half4 sampleWallpaper(float2 q,float2 dispersion,float2 low,float2 high) {
+                return wallpaperGlow(dispersed(q,dispersion,low,high),q,low,high);
             }
         """
         private const val SOURCE=HEADER+"""
@@ -250,9 +281,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                 float3 edge=kyantEdge(xy);
                 float2 uv=(xy+lensOffset(xy,edge))/size;
                 float2 q=crop.xy+uv*crop.zw;
-                if(kyantDispersion>.01)
-                    return shade(dispersed(q,kyantDispersionOffset(edge)*crop.zw/size,float2(-1.0e10),float2(1.0e10)),alpha,edge);
-                return shade(backdrop.eval(q),alpha,edge);
+                float2 dispersion=kyantDispersion>.01?kyantDispersionOffset(edge)*crop.zw/size:float2(0.);
+                return shade(sampleWallpaper(q,dispersion,float2(-1.0e10),float2(1.0e10)),alpha,edge);
             }
         """
         // Lifted variant: "backdrop" is the RenderEffect input of a node that
@@ -269,9 +299,8 @@ internal class LiquidGlassShader private constructor(private val shader:RuntimeS
                 if(alpha<=half(.0001))return half4(0.0);
                 float3 edge=kyantEdge(p);
                 float2 q=clamp(origin+p+lensOffset(p,edge),float2(.5),limit-float2(.5));
-                if(kyantDispersion>.01)
-                    return shade(dispersed(q,kyantDispersionOffset(edge),float2(.5),limit-float2(.5)),alpha,edge);
-                return shade(backdrop.eval(q),alpha,edge);
+                float2 dispersion=kyantDispersion>.01?kyantDispersionOffset(edge):float2(0.);
+                return shade(sampleWallpaper(q,dispersion,float2(.5),limit-float2(.5)),alpha,edge);
             }
         """
     }

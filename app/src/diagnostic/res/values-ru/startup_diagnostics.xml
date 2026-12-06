@@ -1,0 +1,10 @@
+<resources>
+    <string name="startup_diagnostics_title">Диагностика CherryPick</string>
+    <string name="startup_diagnostics_instructions">Нажмите «Проверить запуск». Если CherryPick закроется, вернитесь сюда и обновите отчёт. Проверку root можно запустить отдельно.</string>
+    <string name="startup_diagnostics_test">Проверить запуск</string>
+    <string name="startup_diagnostics_refresh">Обновить отчёт</string>
+    <string name="startup_diagnostics_root">Проверить root и LSPosed</string>
+    <string name="startup_diagnostics_share">Поделиться отчётом</string>
+    <string name="startup_diagnostics_working">Сбор диагностики…</string>
+    <string name="startup_diagnostics_no_share">Нет приложения, через которое можно отправить отчёт</string>
+</resources>

@@ -1,4 +1,24 @@
 <resources>
+    <string name="ui_mode_christmas">Christmas</string>
+    <string name="ui_mode_christmas_hint">Window frost with ice crystals and splinter cracks.</string>
+    <string name="ui_christmas_frost_amount">Frost amount</string>
+    <string name="ui_christmas_rim_amount">Rim frost amount</string>
+    <string name="ui_bloom_spread">Bloom spread</string>
+    <string name="ui_effect_disabled">Disabled</string>
+    <string name="ui_bloom_layer">Bloom layer</string>
+    <string name="ui_bloom_shader">Shader</string>
+    <string name="ui_bloom_both">Both</string>
+    <string name="ui_bloom_strength">Bloom strength</string>
+    <string name="ui_christmas_bloom">Bloom</string>
+    <string name="ui_icon_weather_snow">Snow on icons</string>
+    <string name="ui_christmas_color">Ice color</string>
+    <string name="ui_christmas_regenerate">Regenerate pattern</string>
+    <string name="ui_christmas_blur">Blur behind the ice</string>
+    <string name="ui_christmas_frost">Frost opacity</string>
+    <string name="ui_christmas_cracks">Crack amount</string>
+    <string name="ui_christmas_crack_transparency">Crack transparency</string>
+    <string name="ui_christmas_rim">Frosted rim intensity</string>
+    <string name="ui_christmas_refraction">Refraction strength</string>
     <string name="ui_auto_launcher_unavailable">CherryPick settings are unavailable. Open CherryPick, then try again.</string>
     <string name="ui_auto_launcher_open_failed">Couldn’t open Customize. Try again.</string>
     <string name="ui_auto_launcher_customize">Customize</string>
@@ -8,19 +28,20 @@
     <string name="ui_auto_launcher_frosted">Frosted</string>
     <string name="ui_auto_launcher_liquid">Liquid</string>
     <string name="ui_auto_launcher_switch_material">Switch launcher glass to %1$s</string>
+    <!-- An already-running launcher can still reference these strings until it reloads. -->
     <string name="ui_auto_launcher_custom_warning">Enable Auto in CherryPick to use these controls. Custom appearance is currently active.</string>
-    <string name="ui_auto_icons_auto">Auto</string>
-    <string name="ui_auto_icons_custom">Custom</string>
-    <string name="ui_auto_icons_default">Default</string>
     <string name="ui_auto_icons_dark">Dark</string>
+    <string name="ui_auto_icons_auto">Auto</string>
+    <string name="ui_auto_icons_default">Default</string>
     <string name="ui_auto_icons_clear">Clear</string>
     <string name="ui_auto_icons_tinted">Tinted</string>
     <string name="ui_auto_icons_wallpaper">Wallpaper</string>
     <string name="ui_auto_icons_manual">Custom color</string>
+    <string name="ui_icon_details">Detailed settings</string>
+    <string name="ui_icon_theme">Icon theme</string>
     <string name="ui_auto_icons_hue">Hue</string>
     <string name="ui_auto_icons_saturation">Saturation</string>
     <string name="ui_auto_icons_default_hint">The plate and symbol use your native Flux colors.</string>
-    <string name="ui_auto_icons_dark_hint">Deep dark glass with the Flux accent on the symbol.</string>
     <string name="ui_auto_icons_clear_hint">Neutral translucent glass, balanced separately for light and dark.</string>
     <string name="ui_auto_icons_tinted_hint">Light colors the plate. Dark colors the symbol over a dark plate.</string>
     <string name="ui_auto_folder_clear">Transparent</string>
@@ -38,5 +59,4 @@
     <string name="ui_developer_logo_color">Override icon logo color</string>
     <string name="ui_photo_widget_white_opaque">Keep white opaque</string>
     <string name="ui_photo_widget_white_opaque_hint">Light areas stay visible. Dark areas show the glass underneath.</string>
-    <string name="ui_auto_icons_theme_hint">Auto chooses light or dark from the wallpaper. Your custom settings stay saved separately.</string>
 </resources>

@@ -4,12 +4,12 @@
     <string name="ui_group_workspace">Рабочий стол</string>
     <string name="ui_group_workspace_hint">Сетка, док, анимации, виджеты и папки</string>
     <string name="ui_group_personalization">Оформление</string>
-    <string name="ui_group_personalization_hint">Обои и сохранённые настройки</string>
+    <string name="ui_group_personalization_hint">Сохранённые настройки и превью рабочего стола</string>
     <string name="ui_group_misc">Прочее</string>
     <string name="ui_group_misc_hint">Обновление блюра и производительность</string>
     <string name="ui_tile_icons_detail">Цвет и стекло</string>
     <string name="ui_tile_desktop_detail">Сетка и движение</string>
-    <string name="ui_tile_appearance_detail">Обои и профили</string>
+    <string name="ui_tile_appearance_detail">Сохранённые пресеты</string>
     <string name="ui_tile_other_detail">Обновление блюра</string>
     <string name="ui_tile_fps">%1$d кадр/с</string>
     <string name="ui_desktop_customize">Настройка рабочего стола</string>
@@ -46,6 +46,8 @@
     <string name="ui_color_tinted">Цветные</string>
     <string name="ui_coui_color_wallpaper">Под цвет обоев</string>
     <string name="ui_coui_off">Выкл.</string>
+    <string name="ui_coui_on">Вкл.</string>
+    <string name="ui_reset_slider">Сбросить настройку «%1$s»</string>
     <string name="ui_coui_icon_size">Размер иконок</string>
     <string name="ui_developer_music_island">Музыкальный островок</string>
     <string name="ui_developer_diagnostics">Диагностика</string>

@@ -6,12 +6,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.contentDescription
@@ -20,10 +23,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 
 /** Uses the catalog's toolbar material while keeping the launcher's original vector assets. */
-internal class CouiMaterialIconButton(context: Context, private val ink: Int, private val material: CouiViewBackdrop
+internal class CouiMaterialIconButton(context: Context, private val ink: Int, private val material: CouiViewBackdrop,
+    forceDark:Boolean=true, private val filled:Boolean=false, roundClip:Boolean=false
 ) : CouiComposeControl(context, 48) {
     private var icon by mutableStateOf<Drawable?>(null)
     private var active by mutableStateOf(true)
@@ -32,12 +37,14 @@ internal class CouiMaterialIconButton(context: Context, private val ink: Int, pr
     private var status by mutableStateOf("")
 
     init {
-        content(forceDark = true) {
+        content(forceDark = forceDark) {
             CompositionLocalProvider(LocalMaterialBackdrop provides material.provider) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().then(if (roundClip) Modifier.clip(CircleShape) else Modifier),
+                    contentAlignment = Alignment.Center) {
                     IconButton(
                         onClick = { performClick() },
                         enabled = active, material = true, holdDownState = toggled,
+                        backgroundColor = if(filled)COUITheme.colorScheme.labelPrimary.copy(alpha=.16f)else Color.Unspecified,
                         minWidth = 40.dp, minHeight = 40.dp,
                         modifier = Modifier.semantics {
                             if (description.isNotEmpty()) contentDescription = description

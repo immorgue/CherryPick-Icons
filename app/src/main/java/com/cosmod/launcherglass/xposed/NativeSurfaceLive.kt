@@ -53,7 +53,7 @@ object NativeSurfaceLive {
     }
     internal data class StaticBackdrop(val wallpaper:Bitmap,val source:RectF,val mask:Bitmap,val style:GlassStyle)
     private data class Capture(val surface: Surface, val source: View?, val identity:FlightSourceIdentity?,
-        val lease: Lease?, val recordId: Int?, val token: Any, val draws: MutableList<Draw> = ArrayList(),
+        val lease: Lease?, val recordId: Int?, val token: Any, val snowPhase: Float?, val draws: MutableList<Draw> = ArrayList(),
         var canvasWidth:Int=1,var canvasHeight:Int=1,var materialWidth:Int=210,var materialHeight:Int=210,var backdrop:StaticBackdrop?=null)
     private data class Frame(val capture: Capture, val started: Long,
         var wallpaper: Bitmap?, var closing:Boolean=false,var direction:Int=0,var last: Long = 0L, var redraws: Int = 0, var poseVersion:Long = -1L,
@@ -103,6 +103,7 @@ object NativeSurfaceLive {
     private val recording = ThreadLocal<Capture?>()
     @Volatile private var returning=false
     fun onFlightStarted(opening:Boolean){
+        WeatherSnow.holdForFlight(opening)
         returning=!opening
         synchronized(lock){
             frames.values.forEach {
@@ -129,6 +130,8 @@ object NativeSurfaceLive {
     @Volatile private var animatedSources:Set<View> = emptySet()
     fun ownsSource(view:View)=!LiveBlurEngine.isWorkspaceScrolling && animatedSources.contains(view)
     val materialSource: View? get() = recording.get()?.source ?: sampling.get()?.capture?.source
+    internal val drawingFlight get() = recording.get()!=null || isSampling
+    internal val snowPhase get() = (recording.get() ?: sampling.get()?.capture)?.snowPhase
 
     /** Copy geometry from the initial native draw, and retain only this icon's material. */
     @Suppress("DEPRECATION")
@@ -162,10 +165,17 @@ object NativeSurfaceLive {
         hasLiveFlight=flying.any {!it.staticFlight}
         animatedSources=flying.mapNotNull {it.capture.source}.toSet()
         if(wasStatic && !next)staticFlightReturn++
-        if(active!=next){active=next;main.post {
-            if(next)HomeGestureBar.nativeReturnStarted()else HomeGestureBar.nativeReturnFinished()
-            LiveBlurEngine.onNativeSurfacesChanged()
-        }}
+        if (active != next) {
+            val snowPhase = flying.maxByOrNull { it.started }?.capture?.snowPhase
+            active = next
+            main.post {
+                if (next) {
+                    if (active) WeatherSnow.alignReturningFlight(snowPhase)
+                    HomeGestureBar.nativeReturnStarted()
+                } else HomeGestureBar.nativeReturnFinished()
+                LiveBlurEngine.onNativeSurfacesChanged()
+            }
+        }
     }
     private fun hasNativePose(capture:Capture)=capture.lease?.pose?.get()?.let {it.positioned && it.transformed}==true
     /** Read stock transforms; never write native positions, matrices or alpha. */
@@ -476,7 +486,8 @@ object NativeSurfaceLive {
             val token = Any(); tokens[surface] = token
             if (!PrefsHelper.enabled || !surface.isValid) return
             val source = sourceView
-            val capture = Capture(surface, source, sourceIdentity(source), leases[surface], record.get(), token)
+            val snowPhase = if (PrefsHelper.iconSnow != null) WeatherSnow.phase else null
+            val capture = Capture(surface, source, sourceIdentity(source), leases[surface], record.get(), token, snowPhase)
             captures[surface] = capture
             param.setObjectExtra("capture", capture)
             param.setObjectExtra("priorCapture", recording.get()); recording.set(capture)
@@ -626,6 +637,7 @@ object NativeSurfaceLive {
                     Trace.beginSection("CherryPick.returnHandoff")
                     try {
                         if(param.getObjectExtra("returnedClosing")==true){
+                            WeatherSnow.onIconReturned(capture.snowPhase)
                             Trace.beginSection("CherryPick.returnRepair")
                             val static=param.getObjectExtra("returnedStatic")==true
                             val live=(param.getObjectExtra("returnedBackdrop") as? StaticBackdrop)

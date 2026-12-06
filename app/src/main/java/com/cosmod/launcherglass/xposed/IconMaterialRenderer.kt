@@ -20,11 +20,12 @@ object IconMaterialRenderer {
         val mask: Bitmap, val contourMask:Bitmap, val glyph: Bitmap, val width: Int, val height: Int,
         val color: Int, val opacity: Int, val hideGlyph: Boolean, val blurred: Boolean,
         val gradient: Int, val stroke: Int, val shadow: Int, val glyphShade: Int,
-        val glyphStroke: Int, val glyphStrokeWidth: Int, val glyphStrokeBrightness: Int, val edgeHighlight: Int
+        val glyphStroke: Int, val glyphStrokeWidth: Int, val glyphStrokeBrightness: Int, val edgeHighlight: Int,
+        val christmasSeed:Int?, val christmasGlyph:Bitmap?
     )
 
     private class Material(val overlay: Bitmap, val mask: BitmapShader?,val rounding:Float,val maskImage:Bitmap,
-        val box:GlassGeometry.MaskBox) {
+        val box:GlassGeometry.MaskBox,val contourImage:Bitmap,val christmasSeed:Int,val logoMask:Shader?) {
         var wallpaperComposite:Shader?=null
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val matrix = Matrix()
@@ -40,12 +41,19 @@ object IconMaterialRenderer {
         var backgroundSerial=-1L
         var backgroundNode:RenderNode?=null
         var backgroundFinish:GlassFinish?=null
+        var wallpaperBloomApplied=false
+        var christmasNode:RenderNode?=null
+        val flightPaint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG) }
+        var christmasSnapshot:Bitmap?=null
+        var snapshotStyle:GlassStyle?=null
+        var snapshotWallpaper:Bitmap?=null
+        var snapshotSource:RectF?=null
     }
 
     // Eviction only drops Java references: recorded display lists can still own
     // textures, so never recycle a bitmap that has been submitted for drawing.
     private val cache = object : LruCache<Key, Material>(24 * 1024 * 1024) {
-        override fun sizeOf(key: Key, value: Material) = value.overlay.allocationByteCount + 512
+        override fun sizeOf(key: Key, value: Material) = value.overlay.allocationByteCount * (if (key.christmasSeed!=null) 2 else 1) + 512
     }
     // The long-lived material submitter owns its shaders and nodes. OEM helper
     // threads keep using the shared cache: some launchers replace those threads
@@ -53,7 +61,7 @@ object IconMaterialRenderer {
     private class RecordingCache {
         var revision=-1
         val materials=object:LruCache<Key,Material>(4*1024*1024){
-            override fun sizeOf(key:Key,value:Material)=value.overlay.allocationByteCount+512
+            override fun sizeOf(key:Key,value:Material)=value.overlay.allocationByteCount * (if (key.christmasSeed!=null) 2 else 1)+512
         }
     }
     @Volatile private var recordingRevision=0
@@ -442,6 +450,12 @@ object IconMaterialRenderer {
     }
     private fun backdropEffect(sampler:Sampler,wallpaper:Bitmap,source:RectF,parent:ParentBackdrop.Sample?):RenderEffect {
         val style=sampler.style
+        if(style.christmas!=null){
+            val material=sampler.material
+            ChristmasMaterial.shader(parent?.shader ?: GlassGeometry.wallpaperShader(wallpaper),material.mask!!,
+                material.contourImage,source,sampler.node.width,sampler.node.height,style,material.christmasSeed,material.logoMask)
+                ?.let {return RenderEffect.createShaderEffect(it)}
+        }
         val filter=style.filter
         val refracted=if(android.os.Build.VERSION.SDK_INT>=33 && style.kyant!=null) {
             // createShaderEffect() snapshots the shader, so every sampler can
@@ -456,7 +470,8 @@ object IconMaterialRenderer {
             }
         var effect=RenderEffect.createShaderEffect(background)
         if(filter!=null && refracted==null)effect=RenderEffect.createColorFilterEffect(filter,effect)
-        return MaterialFinish.effect(effect,sampler.node.width,sampler.node.height,style.finish) ?: effect
+        val finish=if(refracted!=null)style.finish.afterWallpaperBloom()else style.finish
+        return MaterialFinish.effect(effect,sampler.node.width,sampler.node.height,finish) ?: effect
     }
 
     private fun sampleFps(workspace:Boolean,mini:Boolean):Int {
@@ -558,16 +573,20 @@ object IconMaterialRenderer {
     /** Shared icon material for launcher, snapshots and the settings preview. */
     internal fun drawIcon(
         canvas: Canvas, bounds: Rect, parts: ProcessedIcon, plateColor: Int, plateOpacity: Int,
-        wallpaper: Bitmap?, source: RectF?, binding: Binding? = null, style: GlassStyle
+        wallpaper: Bitmap?, source: RectF?, binding: Binding? = null, style: GlassStyle,
+        snow: WeatherSnow.Texture? = PrefsHelper.iconSnow
     ) {
         val plateMask = parts.plateMaskBitmap
-        draw(canvas,bounds,plateMask,parts.glyphBitmap,plateColor,
-            plateOpacity*255/100,false,wallpaper,source,binding,style=style){target,local,blurred ->
+        val solidColor = if (style.christmas==null && (wallpaper==null || source==null || clearGlass(style)))
+            MaterialFinish.liftColor(plateColor,style.finish.shaderBloom) else plateColor
+        draw(canvas,bounds,plateMask,parts.glyphBitmap,solidColor,
+            plateOpacity*255/100,false,wallpaper,source,binding,style=style,
+            christmasGlyph=if(style.christmas!=null)parts.christmasGlyph ?: parts.glyphBitmap else null){target,local,blurred ->
             if(!blurred){
                 val save=target.saveLayer(RectF(local),null)
-                val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {colorFilter=PorterDuffColorFilter((plateOpacity*255/100 shl 24) or (plateColor and 0xffffff),PorterDuff.Mode.SRC_IN)}
+                val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {colorFilter=PorterDuffColorFilter((plateOpacity*255/100 shl 24) or (solidColor and 0xffffff),PorterDuff.Mode.SRC_IN)}
                 target.drawBitmap(WallpaperHelper.forCanvas(plateMask,target),null,local,paint)
-                if(PrefsHelper.gradientOpacity>0){
+                if(style.christmas==null && PrefsHelper.gradientOpacity>0){
                     paint.colorFilter=null;paint.isDither=true;paint.shader=GlassVolume.shader(local.height().toFloat(),PrefsHelper.gradientOpacity)
                     paint.xfermode=PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
                     target.drawRect(local,paint)
@@ -576,13 +595,19 @@ object IconMaterialRenderer {
             }
             val flatPicture=parts.origin==IconOrigin.ARTWORK && PrefsHelper.iconPalette.autoLook>=0
             drawDesignLayers(target, local, plateMask, parts.glyphBitmap,
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG), decorateGlyph = !flatPicture)
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG), decorateGlyph = !flatPicture,
+                decoratePlate=style.christmas==null)
+        }
+        if (snow != null) {
+            val logo = parts.christmasGlyph ?: parts.glyphBitmap
+            val seed = style.christmasIdentity ?: ChristmasMaterial.glyphKey(logo)
+            WeatherSnow.draw(canvas, bounds, plateMask, logo, seed, snow)
         }
     }
 
     internal fun drawDesignLayers(canvas: Canvas, bounds: Rect, plateMask: Bitmap, glyph: Bitmap, glyphPaint: Paint,
-        decorateGlyph: Boolean = true) {
-        if (PrefsHelper.iconStroke && PrefsHelper.strokeOpacity > 0) {
+        decorateGlyph: Boolean = true,decoratePlate:Boolean=true) {
+        if (decoratePlate && PrefsHelper.iconStroke && PrefsHelper.strokeOpacity > 0) {
             canvas.drawBitmap(GlassGeometry.rim(plateMask), null, bounds, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
         if (decorateGlyph && PrefsHelper.glyphShadow && PrefsHelper.shadowOpacity > 0) {
@@ -602,26 +627,26 @@ object IconMaterialRenderer {
     fun draw(
         canvas: Canvas, bounds: Rect, mask: Bitmap, glyph: Bitmap,
         color: Int, tintAlpha: Int, hideGlyph: Boolean,
-        sampleWallpaper: Bitmap?, sampleSource: RectF?,binding:Binding?=null,volume:Boolean=true,style:GlassStyle=GlassStyle.icons(),contourMask:Bitmap=mask,buildOverlay: (Canvas, Rect, Boolean) -> Unit
+        sampleWallpaper: Bitmap?, sampleSource: RectF?,binding:Binding?=null,volume:Boolean=true,style:GlassStyle=GlassStyle.icons(),contourMask:Bitmap=mask,christmasGlyph:Bitmap?=null,buildOverlay: (Canvas, Rect, Boolean) -> Unit
     ) {
         if(Thread.currentThread().name=="CherryPickSurface" && binding==null && PrefsHelper.gpuEffects){
-            drawMaterial(canvas,bounds,mask,glyph,color,tintAlpha,hideGlyph,sampleWallpaper,sampleSource,binding,volume,style,contourMask,recordingCache(),buildOverlay)
+            drawMaterial(canvas,bounds,mask,glyph,color,tintAlpha,hideGlyph,sampleWallpaper,sampleSource,binding,volume,style,contourMask,christmasGlyph,recordingCache(),buildOverlay)
         }else synchronized(this){
             android.os.Trace.beginSection("CherryPick.iconRecord")
             try {
                 val transition = if (binding != null && Looper.myLooper() == Looper.getMainLooper()) AutoMenuBridge.transition else null
                 if (transition != null && binding != null) {
                     transition.draw(canvas,bounds,binding) { target ->
-                        drawMaterial(target,bounds,mask,glyph,color,tintAlpha,hideGlyph,sampleWallpaper,sampleSource,binding,volume,style,contourMask,cache,buildOverlay)
+                        drawMaterial(target,bounds,mask,glyph,color,tintAlpha,hideGlyph,sampleWallpaper,sampleSource,binding,volume,style,contourMask,christmasGlyph,cache,buildOverlay)
                     }
-                } else drawMaterial(canvas,bounds,mask,glyph,color,tintAlpha,hideGlyph,sampleWallpaper,sampleSource,binding,volume,style,contourMask,cache,buildOverlay)
+                } else drawMaterial(canvas,bounds,mask,glyph,color,tintAlpha,hideGlyph,sampleWallpaper,sampleSource,binding,volume,style,contourMask,christmasGlyph,cache,buildOverlay)
             }
             finally{android.os.Trace.endSection()}
         }
     }
     private fun drawMaterial(
         canvas:Canvas,bounds:Rect,mask:Bitmap,glyph:Bitmap,color:Int,tintAlpha:Int,hideGlyph:Boolean,
-        sampleWallpaper:Bitmap?,sampleSource:RectF?,binding:Binding?,volume:Boolean,style:GlassStyle,contourMask:Bitmap,
+        sampleWallpaper:Bitmap?,sampleSource:RectF?,binding:Binding?,volume:Boolean,style:GlassStyle,contourMask:Bitmap,christmasGlyph:Bitmap?,
         cache:LruCache<Key,Material>,buildOverlay:(Canvas,Rect,Boolean)->Unit
     ) {
         val width = bounds.width()
@@ -638,15 +663,19 @@ object IconMaterialRenderer {
         val wallpaper = if (clear) null else sampleWallpaper
         val source = if (clear) null else sampleSource
         val blurred = wallpaper != null && source != null
+        val christmasSeed=if(style.christmas!=null) {
+            style.christmasIdentity ?: if (glyph.width>1 || glyph.height>1) ChristmasMaterial.glyphKey(glyph)
+            else (binding?.view?.javaClass?.name ?: "surface").hashCode()
+        }else null
         val key = Key(mask, contourMask, glyph, width, height, color, tintAlpha, hideGlyph, blurred,
-            if(volume)PrefsHelper.gradientOpacity else 0,
-            if (!hideGlyph && PrefsHelper.iconStroke) PrefsHelper.strokeOpacity else 0,
+            if(volume && style.christmas==null)PrefsHelper.gradientOpacity else 0,
+            if (!hideGlyph && style.christmas==null && PrefsHelper.iconStroke) PrefsHelper.strokeOpacity else 0,
             if (PrefsHelper.glyphShadow) PrefsHelper.shadowOpacity else 0,
             PrefsHelper.glyphBottomShade,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeOpacity else 0,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeWidth else 0,
             if (PrefsHelper.glyphStroke) PrefsHelper.glyphStrokeBrightness else 0,
-            style.kyant?.highlight ?: 0)
+            style.kyant?.highlight ?: 0,christmasSeed,christmasGlyph)
         if(!PrefsHelper.gpuEffects && canvas.isHardwareAccelerated){
             // Identical icons can occupy different wallpaper regions and need independent FPS clocks.
             val frameKey=CpuFrameKey(key,binding?.let {CpuFrameOwner(it.view,it.drawable)},
@@ -670,7 +699,7 @@ object IconMaterialRenderer {
             if(changed && (frame.bitmap==null || remaining==0L || NativeSurfaceLive.isSampling)){
                 val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
                 val software=wallpaper?.let {com.cosmod.launcherglass.util.WallpaperHelper.forCanvas(it,Canvas(bitmap))}
-                draw(Canvas(bitmap),Rect(0,0,width,height),mask,glyph,color,tintAlpha,hideGlyph,software,footprint,null,volume,style,contourMask,buildOverlay)
+                draw(Canvas(bitmap),Rect(0,0,width,height),mask,glyph,color,tintAlpha,hideGlyph,software,footprint,null,volume,style,contourMask,christmasGlyph,buildOverlay)
                 frame.bitmap=bitmap;frame.wallpaper=wallpaper;frame.source=footprint?.let(::RectF);frame.style=style;frame.clock.record(now,fps)
             }else if(changed)scheduleSampleRefresh(binding?.view,remaining)
             frame.bitmap?.let {canvas.drawBitmap(it,null,bounds,outputPaint)}
@@ -679,12 +708,13 @@ object IconMaterialRenderer {
         var material = cache.get(key)
         if (material == null) {
             val overlay = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val maskShader = if (blurred) BitmapShader(mask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            fun scaledShader(bitmap:Bitmap)=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply {
                 if(android.os.Build.VERSION.SDK_INT>=33)setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-                setLocalMatrix(Matrix().apply { setScale(width.toFloat() / mask.width, height.toFloat() / mask.height) })
-            } else null
+                setLocalMatrix(Matrix().apply { setScale(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height) })
+            }
+            val maskShader=if(blurred || style.christmas!=null)scaledShader(mask)else null
             val target = Canvas(overlay)
-            if (maskShader != null) {
+            if (blurred && maskShader != null) {
                 // Bake permanent tint and shading once; the moving GPU shader
                 // then samples only wallpaper and alpha mask.
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -707,7 +737,8 @@ object IconMaterialRenderer {
                 target.drawBitmap(rim,null,Rect(0,0,width,height),outputPaint)
             }
             // Grid clusters use a rectangular coverage mask beneath the native clip.
-            material = Material(overlay,maskShader,GlassGeometry.rounding(contourMask),mask,GlassGeometry.box(contourMask))
+            material = Material(overlay,maskShader,GlassGeometry.rounding(contourMask),mask,
+                GlassGeometry.box(contourMask),contourMask,christmasSeed ?: 0,christmasGlyph?.let(::scaledShader))
             cache.put(key, material)
             builds++
         }
@@ -715,7 +746,39 @@ object IconMaterialRenderer {
         try {
             canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
             val plate=canvas
-            if (wallpaper != null && source != null && material.mask != null) {
+            if (style.christmas != null && plate.isHardwareAccelerated && NativeSurfaceLive.drawingFlight) {
+                // The OEM and live producer submit independent buffers. Record the ice
+                // directly into each buffer instead of relying on the cached effect node.
+                val shader = ChristmasMaterial.shader(wallpaper?.let(GlassGeometry::wallpaperShader),
+                    checkNotNull(material.mask), contourMask, source, width, height, style,
+                    christmasSeed ?: 0, material.logoMask)
+                if (shader != null) {
+                    material.flightPaint.shader = shader
+                    plate.drawRect(0f,0f,width.toFloat(),height.toFloat(),material.flightPaint)
+                    material.flightPaint.shader = null
+                } else {
+                    ChristmasMaterial.drawFallback(plate,mask,width,height,style,christmasSeed ?: 0,christmasGlyph)
+                }
+                plate.drawBitmap(material.overlay,0f,0f,outputPaint)
+                return
+            }
+            val winterDrawn = if (style.christmas == null) false else if (!canvas.isHardwareAccelerated) {
+                if (material.snapshotStyle!=style || material.snapshotWallpaper!==wallpaper || material.snapshotSource!=source) {
+                    material.christmasSnapshot=ChristmasMaterial.rasterize(wallpaper,checkNotNull(material.mask),
+                        contourMask,source,width,height,style,christmasSeed ?: 0,material.logoMask)
+                    material.snapshotStyle=style
+                    material.snapshotWallpaper=wallpaper
+                    material.snapshotSource=source?.let(::RectF)
+                }
+                material.christmasSnapshot?.let { plate.drawBitmap(it,0f,0f,outputPaint) } != null
+            } else if (!blurred) {
+                ChristmasMaterial.shader(null,checkNotNull(material.mask),
+                    contourMask,null,width,height,style,christmasSeed ?: 0,material.logoMask)?.let { shader ->
+                    plate.drawRect(0f,0f,width.toFloat(),height.toFloat(),Paint().apply { this.shader=shader })
+                    true
+                } == true
+            } else false
+            if (!winterDrawn && wallpaper != null && source != null && material.mask != null) {
                 val borrowed=if(binding?.foreign==true && canvas.isHardwareAccelerated)foreignSampler(binding,material,width,height)else null
                 if(borrowed!=null){
                     // Never create, move or re-time a sampler from an OEM
@@ -786,17 +849,34 @@ object IconMaterialRenderer {
                     // The native flight producer already enforces its FPS.
                     // A second clock here could submit a new buffer with the
                     // preceding crop, causing visible steps even at 60 FPS.
-                    if(changed && (NativeSurfaceLive.isSampling || !hardware || material.paint.shader==null || material.appliedStyle!=style || material.appliedHardware!=hardware || material.clock.remainingNs(nowNs,fps)==0L)){
-                    val refracted=if(style.kyant!=null && !canvas.isHardwareAccelerated){
+                    if(changed && (NativeSurfaceLive.isSampling || !hardware || (material.paint.shader==null && material.christmasNode==null) || material.appliedStyle!=style || material.appliedHardware!=hardware || material.clock.remainingNs(nowNs,fps)==0L)){
+                    val refracted=if(style.christmas!=null && hardware){
+                        ChristmasMaterial.shader(GlassGeometry.wallpaperShader(wallpaper),material.mask!!,contourMask,
+                            source,width,height,style,christmasSeed ?: 0,material.logoMask)
+                    }else if(style.kyant!=null && !canvas.isHardwareAccelerated){
                         CpuLiquidGlass.shader(wallpaper,mask,width,height,source,material.rounding,style.withoutEdgeHighlight(),material.box)
                     }else if(android.os.Build.VERSION.SDK_INT>=33 && style.kyant!=null && canvas.isHardwareAccelerated){
                         val lens=material.liquid ?: LiquidGlassShader.create().also {material.liquid=it}
                         lens?.update(wallpaper,material.mask!!,source,width,height,style.filter,material.rounding,style.withoutEdgeHighlight(),box=material.box)
                     }else null
-                    if(refracted!=null){
+                    material.wallpaperBloomApplied=refracted!=null && style.kyant!=null
+                    if (refracted!=null && style.christmas!=null) {
+                        // Copy the shared RuntimeShader into this icon's effect before another icon updates it.
+                        val node = material.christmasNode ?: RenderNode("CherryPick.christmas").also {
+                            it.setPosition(0,0,width,height)
+                            val recording = it.beginRecording(width,height)
+                            recording.drawColor(Color.BLACK)
+                            it.endRecording()
+                            material.christmasNode = it
+                        }
+                        node.setRenderEffect(RenderEffect.createShaderEffect(refracted))
+                        material.paint.shader=null
+                        material.paint.colorFilter=null
+                    } else if(refracted!=null){
                         material.paint.shader=refracted
                         material.paint.colorFilter=if(canvas.isHardwareAccelerated)null else style.filter
                     }else{
+                        material.christmasNode=null
                         if (material.wallpaperShaderImage !== wallpaper) {
                             material.wallpaperShaderImage = wallpaper
                             material.wallpaperShader = GlassGeometry.wallpaperShader(wallpaper)
@@ -811,14 +891,17 @@ object IconMaterialRenderer {
                     material.clock.record(nowNs,fps)
                     material.shaderSerial++
                     }
-                    if(style.finish.active){
+                    val winter = material.christmasNode.takeIf { style.christmas!=null && hardware }
+                    val finish=if(material.wallpaperBloomApplied)style.finish.afterWallpaperBloom()else style.finish
+                    if(winter!=null)plate.drawRenderNode(winter)
+                    else if(finish.active){
                         if(canvas.isHardwareAccelerated){
                             val node=material.backgroundNode ?: RenderNode("CherryPick.opticalFinish").apply {
                                 setPosition(0,0,width,height);material.backgroundNode=this
                             }
-                            if(material.backgroundFinish!=style.finish){
-                                node.setRenderEffect(MaterialFinish.effect(null,width,height,style.finish))
-                                material.backgroundFinish=style.finish
+                            if(material.backgroundFinish!=finish){
+                                node.setRenderEffect(MaterialFinish.effect(null,width,height,finish))
+                                material.backgroundFinish=finish
                             }
                             if(!node.hasDisplayList() || material.backgroundSerial!=material.shaderSerial){
                                 val recording=node.beginRecording(width,height)
@@ -829,13 +912,16 @@ object IconMaterialRenderer {
                         }else{
                             val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
                             Canvas(bitmap).drawRect(0f,0f,width.toFloat(),height.toFloat(),material.paint)
-                            val finished=MaterialFinish.applyCpu(bitmap,style.finish)
+                            val finished=MaterialFinish.applyCpu(bitmap,finish)
                             plate.drawBitmap(finished,0f,0f,outputPaint)
                             if(finished!==bitmap)finished.recycle()
                             bitmap.recycle()
                         }
                     }else plate.drawRect(0f,0f,width.toFloat(),height.toFloat(),material.paint)
                 }
+            }
+            if (style.christmas!=null && !winterDrawn && (!canvas.isHardwareAccelerated || !blurred)) {
+                ChristmasMaterial.drawFallback(plate,mask,width,height,style,christmasSeed ?: 0,christmasGlyph)
             }
             plate.drawBitmap(material.overlay, 0f, 0f, outputPaint)
         } finally { canvas.restoreToCount(save) }
@@ -866,6 +952,7 @@ object IconMaterialRenderer {
 
     /** Slot for a plate recorded by its own view inside a DragView, or null for the plain sample. */
     private fun liftNode(sampler:Sampler,binding:Binding):RenderNode? {
+        if(sampler.style.christmas!=null){sampler.lift?.let(::deactivate);return null}
         if(binding.mini || !binding.lift || !LiftedBackdrop.allowed())return null
         val owner=binding.view
         // A foreign/inline draw of the same element keeps the plain sample.
@@ -1126,7 +1213,8 @@ object IconMaterialRenderer {
                 RenderEffect.createBlendModeEffect(content,RenderEffect.createShaderEffect(mask),BlendMode.DST_IN)
             }
             lift.wrapper.setRenderEffect(effect)
-            lift.top.setRenderEffect(MaterialFinish.effect(null,w,h,style.finish))
+            val finish=if(lensEffect!=null)style.finish.afterWallpaperBloom()else style.finish
+            lift.top.setRenderEffect(MaterialFinish.effect(null,w,h,finish))
             lift.effectKey=effectKey
         }
 

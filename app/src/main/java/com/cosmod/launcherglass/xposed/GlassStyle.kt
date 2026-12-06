@@ -12,16 +12,24 @@ enum class FolderBackdrop { OWN, ICON, TRANSPARENT }
 
 data class GlassStyle(val liquid:Boolean,val width:Int,val distortion:Int,
     val radius:Int,val opacity:Int,val filter:ColorMatrixColorFilter?,val folder:Boolean=false,val plateColor:Int?=null,val extendedLens:Boolean=false,val exactLensRadius:Boolean=false,val colorOnly:Boolean=false,val kyant:KyantOptics?=null,val finish:GlassFinish=PrefsHelper.glassFinish,val cornerField:Bitmap?=null,
-    val folderBackdrop: FolderBackdrop = FolderBackdrop.OWN, val widgetRefraction: Boolean = false){
-    val needsBackdrop get()=!colorOnly && (radius>0 || kyant?.needsBackdrop==true)
+    val folderBackdrop: FolderBackdrop = FolderBackdrop.OWN, val widgetRefraction: Boolean = false,
+    val christmas:ChristmasGlass?=null,val christmasScale:Float=1f,
+    val christmasIdentity:Int?=null){
+    val needsBackdrop get()=!colorOnly && (radius>0 || kyant?.needsBackdrop==true || christmas!=null)
+    internal fun withChristmas(settings:ChristmasGlass)=copy(liquid=false,radius=settings.blurRadius,
+        opacity=settings.plateOpacity.takeIf { it>=0 } ?: opacity.coerceAtMost(24),kyant=null,finish=GlassFinish(),christmas=settings)
     internal fun withoutEdgeHighlight()=if(kyant!=null && kyant.highlight>0)
         copy(kyant=kyant.copy(highlight=0))else this
     internal val hasSmoothLens get()=liquid && !exactLensRadius && cornerField==null
     companion object {
-        fun icons()=GlassStyle(PrefsHelper.liquidGlass,PrefsHelper.liquidWidth,PrefsHelper.liquidDistortion,
+        fun icons():GlassStyle {
+            val style=GlassStyle(PrefsHelper.liquidGlass,PrefsHelper.liquidWidth,PrefsHelper.liquidDistortion,
             if(PrefsHelper.colorOnly)0 else PrefsHelper.blurRadius,if(PrefsHelper.colorOnly)100 else PrefsHelper.bgOpacity,
             if(PrefsHelper.colorOnly)null else PrefsHelper.blurColorFilter,plateColor=PrefsHelper.plateColor(SurfaceTone.base()),colorOnly=PrefsHelper.colorOnly,
-            kyant=PrefsHelper.kyant.forMode(PrefsHelper.blurStyle).takeIf {PrefsHelper.kyantGlass})
+                kyant=PrefsHelper.kyant.forMode(PrefsHelper.blurStyle).takeIf {PrefsHelper.kyantGlass})
+            val christmas=PrefsHelper.christmas
+            return if(PrefsHelper.blurStyle==com.cosmod.launcherglass.util.MaterialMode.CHRISTMAS)style.withChristmas(christmas)else style
+        }
     }
 }
 
@@ -55,6 +63,7 @@ data class KyantOptics @JvmOverloads constructor(val width:Int,val distortion:In
         internal fun forAutomaticIcons(integer:(String,Int)->Int,boolean:(String,Boolean)->Boolean):KyantOptics {
             fun value(key:String)=integer(key,AutoIconStyle.defaults.getValue(key)).coerceIn(AutoIconStyle.range(key))
             return automatic.copy(width=value(AutoIconStyle.EDGE_WIDTH),distortion=value(AutoIconStyle.REFRACTION),
+                dispersion=value(AutoIconStyle.DISPERSION),vibrancy=value(AutoIconStyle.LENS_VIBRANCY),
                 highlight=if(boolean(SettingsProvider.KEY_DEVELOPER_MODE,false) &&
                     boolean(SettingsProvider.KEY_AUTO_EDGE_HIGHLIGHT,false))value(AutoIconStyle.EDGE_HIGHLIGHT) else 0)
         }

@@ -285,7 +285,7 @@ internal object TransitionCapture {
         }finally{canvas.restoreToCount(outer)}
     }
     /** One full rasterization required by the OEM bitmap snapshot API. */
-    private fun rasterize(node:RenderNode,width:Int,height:Int):Bitmap? {
+    internal fun rasterize(node:RenderNode,width:Int,height:Int):Bitmap? {
         val hardware=hardwareBitmap(node,width,height) ?: return null
         return try {hardware.copy(Bitmap.Config.ARGB_8888,true)}finally{hardware.recycle()}
     }

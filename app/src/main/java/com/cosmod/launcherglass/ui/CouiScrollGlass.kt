@@ -87,11 +87,7 @@ internal class CouiScrollGlass(context:Context,private val source:NestedScrollVi
             val recording=contentNode.beginRecording(width,height+extra)
             try {
                 recording.drawColor(surface)
-                source.getChildAt(0)?.let { content ->
-                    val saved=recording.save()
-                    recording.translate((content.left-source.scrollX).toFloat(),(content.top-source.scrollY).toFloat())
-                    content.draw(recording);recording.restoreToCount(saved)
-                }
+                source.drawScrollContent(recording)
                 drawMovingTitle(recording)
             }finally{contentNode.endRecording()}
             for(node in arrayOf(softBackdrop,backdrop)){

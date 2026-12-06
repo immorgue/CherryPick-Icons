@@ -65,19 +65,4 @@ internal object OplusThemeSource:SystemThemeSource {
         options.inSampleSize=maxOf(1,options.outHeight/1000);options.inJustDecodeBounds=false
         return BitmapFactory.decodeByteArray(data,0,data.size,options)
     }
-    /** Static theme identity is the same content hash reported by the launcher. */
-    fun identity(theme:ThemeCatalog.Theme):String?=try {
-        val data=readFile(resource(theme.wallpaper),64*1024*1024)
-        "static:"+java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString(""){"%02x".format(it.toInt() and 255)}
-    }catch(_:Throwable){null}
-    override fun preview(context:Context,theme:ThemeCatalog.Theme):Boolean {
-        val id=theme.id;require(id>0)
-        val apk=context.applicationInfo.sourceDir
-        val command="CLASSPATH="+quote(apk)+" app_process /system/bin com.cosmod.launcherglass.ui.SystemThemePreview "+id
-        val process=ProcessBuilder("su","-c",command).redirectErrorStream(true).start()
-        val drain=Thread {try {process.inputStream.use {input ->val buffer=ByteArray(4096);while(input.read(buffer)>=0){}}}catch(_:Throwable){}}.apply {isDaemon=true;start()}
-        val done=process.waitFor(12,TimeUnit.SECONDS)
-        if(!done)process.destroyForcibly();drain.join(500)
-        return done && process.exitValue()==0
-    }
 }

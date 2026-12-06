@@ -136,6 +136,9 @@ internal object CpuLiquidGlass {
                 return (top*(1f-fy)+bottom*fy)/255f
             }
             val luminance=.2126f*channel(16)+.7152f*channel(8)+.0722f*channel(0)
+            val wallpaperBloom=style.finish.wallpaperBloom
+            val lift=if(wallpaperBloom>0)MaterialFinish.highlightLift(channel(16),channel(8),channel(0),wallpaperBloom)else 0f
+            val liftedLuminance=luminance+(1f-luminance)*lift
             var rgb=0
             for(shift in 16 downTo 0 step 8){
                 val dx=map.dispersionX?.get(i) ?: 0f;val dy=map.dispersionY?.get(i) ?: 0f
@@ -143,7 +146,8 @@ internal object CpuLiquidGlass {
                 val base=if(disperse!=0f && (dx!=0f || dy!=0f))
                     channelAt(pixels,ww,wh,px+dx*source.width()*disperse,py+dy*source.height()*disperse,shift)
                     else channel(shift)
-                val vivid=(luminance+(base-luminance)*(style.kyant?.vibrancyFactor ?: 1f)).coerceIn(0f,1f)
+                val lifted=base+(1f-base)*lift
+                val vivid=(liftedLuminance+(lifted-liftedLuminance)*(style.kyant?.vibrancyFactor ?: 1f)).coerceIn(0f,1f)
                 val finished=(vivid+(1f-vivid)*veil.coerceIn(0f,1f)).coerceIn(0f,1f)
                 rgb=rgb or ((finished*255f).roundToInt().coerceIn(0,255) shl shift)
             }

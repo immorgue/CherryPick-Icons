@@ -7,6 +7,10 @@ import com.cosmod.launcherglass.xposed.HookEntry
 class ModernEntry : XposedModule() {
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         HookRuntime.attach(this)
+        if (com.cosmod.launcherglass.BuildConfig.STARTUP_DIAGNOSTICS) {
+            android.util.Log.i(com.cosmod.launcherglass.util.StartupTrace.TAG,
+                "Framework: $frameworkName $frameworkVersion ($frameworkVersionCode), API $apiVersion")
+        }
     }
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         HookEntry().handleLoadPackage(HookEntry.LoadPackageParam(param.packageName,param.classLoader))

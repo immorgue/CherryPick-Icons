@@ -44,4 +44,19 @@ class AutoIconStyleTest {
         assertEquals(15,MaterialMode.blurTransparency(MaterialMode.KYANT,true,false,80))
         assertEquals(80,MaterialMode.blurTransparency(MaterialMode.KYANT,false,true,80))
     }
+
+    @Test fun christmasPersistsAndFallsBackToFrostedWithoutRuntimeShaders() {
+        val winter=AutoIconStyle.CHRISTMAS
+        assertTrue(winter in AutoIconStyle.range(AutoIconStyle.MATERIAL))
+        assertEquals(MaterialMode.CHRISTMAS,AutoIconStyle.materialMode(winter,true))
+        assertEquals(MaterialMode.FROSTED,AutoIconStyle.materialMode(winter,false))
+        assertEquals(MaterialMode.CHRISTMAS,MaterialMode.normalize(MaterialMode.CHRISTMAS))
+        assertEquals(0,MaterialMode.blurTransparency(MaterialMode.CHRISTMAS,true,false,80,23))
+        assertEquals(23,MaterialMode.blurTransparency(MaterialMode.CHRISTMAS,true,true,80,23))
+    }
+    @Test fun bloomStopsIfEitherSliderIsZero() {
+        assertEquals(60,AutoIconStyle.effectiveBloom(60,45))
+        assertEquals(0,AutoIconStyle.effectiveBloom(0,45))
+        assertEquals(0,AutoIconStyle.effectiveBloom(60,0))
+    }
 }

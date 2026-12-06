@@ -1,0 +1,10 @@
+<resources>
+    <string name="startup_diagnostics_title">CherryPick Diagnostics</string>
+    <string name="startup_diagnostics_instructions">Tap Test app launch. If CherryPick closes, return here and refresh the report. You can run the root check separately.</string>
+    <string name="startup_diagnostics_test">Test app launch</string>
+    <string name="startup_diagnostics_refresh">Refresh report</string>
+    <string name="startup_diagnostics_root">Check root and LSPosed</string>
+    <string name="startup_diagnostics_share">Share report</string>
+    <string name="startup_diagnostics_working">Collecting diagnostics…</string>
+    <string name="startup_diagnostics_no_share">No app available to share the report</string>
+</resources>

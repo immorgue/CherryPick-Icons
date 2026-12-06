@@ -3,7 +3,16 @@ package com.cosmod.launcherglass.ui
 import android.content.res.Configuration
 import android.graphics.drawable.Drawable
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -22,6 +32,9 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -68,6 +81,7 @@ internal class AppIconListState {
     var configured by mutableStateOf(emptySet<String>())
     var dialog by mutableStateOf<IconListDialog?>(null)
     var scroll = LazyListState()
+    var editorSource: Rect? = null
 
     fun setSearch(open: Boolean) {
         searching = open
@@ -122,7 +136,7 @@ private fun AppIconListContent(state: AppIconListState, edgeToEdge: Boolean, pre
     var outgoingQuery by remember { mutableStateOf(state.query) }
     var toolbarHeight by remember { mutableStateOf(56.dp) }
     var searchHeight by remember { mutableStateOf(52.dp) }
-    val editScroll = remember { LazyListState() }
+    val editProgress by animateFloatAsState(if (editing) 1f else 0f, tween(260), label = "App icon editing")
     val toolbarPixels = with(density) { toolbarHeight.roundToPx().coerceAtLeast(1) }
     val titleScroll by remember(state.scroll, toolbarPixels) {
         derivedStateOf {
@@ -131,12 +145,11 @@ private fun AppIconListContent(state: AppIconListState, edgeToEdge: Boolean, pre
             else toolbarPixels
         }
     }
-    val toolbarOffset = if (editing) 0 else titleScroll
+    val toolbarOffset = (titleScroll * (1f - editProgress)).roundToInt()
     val toolbarVisible = 1f - toolbarOffset.toFloat() / toolbarPixels
-    val listTop = if (editing) top + toolbarHeight + 8.dp else top
     val resultsTop = top + searchHeight + 16.dp
-    val chromeBottom = if (editing) top + toolbarHeight
-        else top + searchHeight + toolbarHeight * toolbarVisible * titleOpacity
+    val visibleSearchHeight = searchHeight * (1f - editProgress)
+    val chromeBottom = top + visibleSearchHeight + toolbarHeight * toolbarVisible * titleOpacity
     fun setSearch(open: Boolean) {
         if (!open) keyboard?.hide()
         state.setSearch(open)
@@ -146,18 +159,17 @@ private fun AppIconListContent(state: AppIconListState, edgeToEdge: Boolean, pre
         Box(Modifier.fillMaxSize().layerBackdrop(toolbarBackdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(COUITheme.colorScheme.backgroundWithCard)) {
                 if (searchMotion.isContentVisible) {
-                    val listPadding = if (editing) 76.dp else 16.dp
+                    val listPadding = 16.dp + 60.dp * editProgress
                     val modifier = Modifier.fillMaxSize().then(if (edgeToEdge) Modifier.navigationBarsPadding() else Modifier)
                     when {
                         apps.isNotEmpty() -> IconRows(apps, state, onOpen, modifier.topAppBarSearchContent(searchMotion),
-                            listTop, listPadding, if (editing) editScroll else state.scroll,
-                            header = if (editing) null else toolbarHeight to searchHeight)
+                            top, listPadding, state.scroll,
+                            header = toolbarHeight to (visibleSearchHeight + 4.dp * (1f - editProgress)))
                         else -> Text(stringResource(when {
                             state.failed -> R.string.ui_app_icons_unavailable
                             state.apps == null -> R.string.ui_app_icons_loading
                             else -> R.string.ui_app_icons_empty
-                        }), Modifier.padding(start = 16.dp, top = if (editing) listTop
-                            else top + toolbarHeight + searchHeight + 16.dp))
+                        }), Modifier.padding(start = 16.dp, top = top + toolbarHeight + visibleSearchHeight + 16.dp))
                     }
                 }
 
@@ -178,67 +190,77 @@ private fun AppIconListContent(state: AppIconListState, edgeToEdge: Boolean, pre
                 }
             }
 
-            AppIconScrollEdge(backdrop, chromeBottom, top)
+            AppIconScrollEdge(backdrop, chromeBottom)
         }
 
         Column(Modifier.consumeWindowInsets(statusBar.only(WindowInsetsSides.Top))) {
             Spacer(Modifier.height(top))
-            SmallTopAppBar(
-                title = if (editing) stringResource(R.string.ui_app_icons_selected_count, state.selected.size)
-                    else stringResource(R.string.ui_desktop_app_icons),
+            Crossfade(targetState = editing, animationSpec = tween(240), label = "App icon toolbar",
                 modifier = Modifier.onSizeChanged { toolbarHeight = with(density) { it.height.toDp() } }
                     .graphicsLayer {
                         translationY = -toolbarOffset.toFloat()
                         alpha = titleOpacity * toolbarVisible
+                    }) { editToolbar ->
+                val interactive = editToolbar == editing && !searching && toolbarVisible > .25f
+                SmallTopAppBar(
+                    title = if (editToolbar) stringResource(R.string.ui_app_icons_selected_count, state.selected.size)
+                        else stringResource(R.string.ui_desktop_app_icons),
+                    color = Color.Transparent,
+                    showDivider = false,
+                    defaultWindowInsetsPadding = false,
+                    centerTitle = editToolbar,
+                    navigationIcon = {
+                        if (editToolbar) ToolbarTextButton(text = cancel, enabled = interactive,
+                            onClick = { state.setEdit(false) })
+                        else IconButton(onClick = onBack, enabled = interactive, material = true) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.ui_back))
+                        }
                     },
-                color = Color.Transparent,
-                showDivider = false,
-                defaultWindowInsetsPadding = false,
-                centerTitle = editing,
-                navigationIcon = {
-                    if (editing) ToolbarTextButton(text = cancel, onClick = { state.setEdit(false) })
-                    else IconButton(onClick = onBack, enabled = !searching && toolbarVisible > .25f, material = true) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.ui_back))
+                    actions = {
+                        if (editToolbar) {
+                            val allSelected = apps.isNotEmpty() && state.selected.size == apps.size
+                            ToolbarTextButton(text = stringResource(if (allSelected) R.string.ui_app_icons_select_none
+                                else R.string.ui_app_icons_select_all), enabled = interactive && apps.isNotEmpty(), onClick = {
+                                state.selected = if (allSelected) emptySet() else apps.mapTo(mutableSetOf()) { it.packageName }
+                            })
+                        } else ToolbarTextButton(text = stringResource(R.string.ui_app_icons_edit),
+                            enabled = interactive, onClick = { state.setEdit(true) })
                     }
-                },
-                actions = {
-                    if (editing) {
-                        val allSelected = apps.isNotEmpty() && state.selected.size == apps.size
-                        ToolbarTextButton(text = stringResource(if (allSelected) R.string.ui_app_icons_select_none
-                            else R.string.ui_app_icons_select_all), enabled = apps.isNotEmpty(), onClick = {
-                            state.selected = if (allSelected) emptySet() else apps.mapTo(mutableSetOf()) { it.packageName }
-                        })
-                    } else ToolbarTextButton(text = stringResource(R.string.ui_app_icons_edit),
-                        enabled = !searching && toolbarVisible > .25f, onClick = { state.setEdit(true) })
-                }
-            )
-            if (!editing) SearchBar(
-                modifier = Modifier.offset { IntOffset(0, -toolbarOffset) }
-                    .onSizeChanged { searchHeight = with(density) { it.height.toDp() } }
-                    .searchBarLift(expanded = searching, targetTop = statusTop),
-                inputField = {
-                    InputField(query = state.query, onQueryChange = {
-                        state.query = it
-                        if (state.searching) outgoingQuery = it
+                )
+            }
+            AnimatedVisibility(visible = !editing,
+                enter = fadeIn(tween(240)) + expandVertically(tween(260), expandFrom = Alignment.Top),
+                exit = fadeOut(tween(160)) + shrinkVertically(tween(260), shrinkTowards = Alignment.Top)) {
+                SearchBar(
+                    modifier = Modifier.offset { IntOffset(0, -toolbarOffset) }
+                        .onSizeChanged { searchHeight = with(density) { it.height.toDp() } }
+                        .searchBarLift(expanded = searching, targetTop = statusTop),
+                    inputField = {
+                        InputField(query = state.query, onQueryChange = {
+                            state.query = it
+                            if (state.searching) outgoingQuery = it
+                        },
+                            enabled = !editing,
+                            onSearch = { keyboard?.hide() }, expanded = searching, onExpandedChange = ::setSearch,
+                            material = true, label = stringResource(R.string.ui_app_icons_search))
                     },
-                        onSearch = { keyboard?.hide() }, expanded = searching, onExpandedChange = ::setSearch,
-                        material = true, label = stringResource(R.string.ui_app_icons_search))
-                },
-                expanded = searching, onExpandedChange = ::setSearch,
-                outsideEndAction = { CancelButton(text = cancel, onClick = { setSearch(false) }) }
-            ) {}
+                    expanded = searching, onExpandedChange = ::setSearch,
+                    outsideEndAction = { CancelButton(text = cancel, onClick = { setSearch(false) }) }
+                ) {}
+            }
         }
 
-        if (editing) Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .then(if (edgeToEdge) Modifier.navigationBarsPadding() else Modifier).padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(text = stringResource(R.string.ui_app_icons_reset_selected),
-                onClick = { state.dialog = IconListDialog.Reset }, modifier = Modifier.weight(1f),
-                enabled = state.selected.any(state.configured::contains))
-            IconButton(onClick = { state.dialog = IconListDialog.Preset }, material = true) {
-                Icon(painterResource(R.drawable.ic_app_icon_preset), contentDescription = stringResource(R.string.ui_app_icons_community_preset))
+        AnimatedVisibility(visible = editing, modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(260)) { it / 2 }) {
+            Row(Modifier.fillMaxWidth().then(if (edgeToEdge) Modifier.navigationBarsPadding() else Modifier).padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(text = stringResource(R.string.ui_app_icons_reset_selected),
+                    onClick = { state.dialog = IconListDialog.Reset }, modifier = Modifier.weight(1f),
+                    enabled = editing && state.selected.any(state.configured::contains))
+                IconButton(onClick = { state.dialog = IconListDialog.Preset }, enabled = editing, material = true) {
+                    Icon(painterResource(R.drawable.ic_app_icon_preset), contentDescription = stringResource(R.string.ui_app_icons_community_preset))
+                }
             }
         }
     }
@@ -263,8 +285,7 @@ private fun AppIconListContent(state: AppIconListState, edgeToEdge: Boolean, pre
 }
 
 @Composable
-private fun AppIconScrollEdge(backdrop: LayerBackdrop, chromeBottom: Dp, statusHeight: Dp) {
-    val surface = COUITheme.colorScheme.backgroundWithCard
+private fun AppIconScrollEdge(backdrop: LayerBackdrop, chromeBottom: Dp) {
     val radius = with(LocalDensity.current) { 26.dp.toPx() }
     val blur = if (Build.VERSION.SDK_INT >= 31) Modifier.drawBackdrop(backdrop = backdrop,
         shape = { RectangleShape }, effects = { blur(radius) }, highlight = { null }) else Modifier
@@ -280,14 +301,7 @@ private fun AppIconScrollEdge(backdrop: LayerBackdrop, chromeBottom: Dp, statusH
                 drawRect(mask, blendMode = BlendMode.DstIn)
             }
         }
-        .then(blur)
-        .drawWithCache {
-            val end = chromeBottom.toPx().coerceAtLeast(1f)
-            val status = (statusHeight.toPx() / end).coerceIn(.05f, .55f)
-            val scrim = Brush.verticalGradient(0f to surface.copy(alpha = .90f),
-                status to surface.copy(alpha = .82f), 1f to surface.copy(alpha = .62f), endY = end)
-            onDrawBehind { drawRect(scrim) }
-        })
+        .then(blur))
 }
 
 @Composable
@@ -304,7 +318,7 @@ private fun IconRows(apps: List<LauncherApp>, state: AppIconListState, onOpen: (
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (header != null) {
             item(key = "app-icon-toolbar") { Spacer(Modifier.height((header.first - 12.dp).coerceAtLeast(0.dp))) }
-            stickyHeader(key = "app-icon-search") { Spacer(Modifier.height(header.second + 4.dp)) }
+            stickyHeader(key = "app-icon-search") { Spacer(Modifier.height(header.second)) }
         }
         itemsIndexed(groups, key = { _, group -> group.first().packageName }) { _, group ->
             Card(insideMargin = PaddingValues(0.dp)) {
@@ -329,32 +343,37 @@ private fun AppIconRow(app: LauncherApp, state: AppIconListState, onOpen: (Launc
             }
         }
     }
-    if (state.editing) {
-        val selected = app.packageName in state.selected
-        BasicComponent(title = app.label, summary = app.packageName, startAction = icon,
-            selected = selected, onClick = {
-                state.selected = if (selected) state.selected - app.packageName else state.selected + app.packageName
-            }, endActions = {
+    val selected = state.editing && app.packageName in state.selected
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    BasicComponent(startAction = icon, selected = selected,
+        modifier = Modifier.onGloballyPositioned { coordinates = it }, onClick = {
+        if (state.editing) {
+            state.selected = if (selected) state.selected - app.packageName else state.selected + app.packageName
+        } else {
+            state.editorSource = coordinates?.takeIf { it.isAttached }?.boundsInWindow()
+            onOpen(app)
+        }
+    }, endActions = {
+        Crossfade(targetState = state.editing, animationSpec = tween(200), label = "Icon selection") { showSelection ->
+            if (showSelection) {
                 Checkbox(state = ToggleableState(selected), onClick = null, style = CheckboxStyle.Shape,
                     colors = CheckboxDefaults.shapeCheckboxColors())
-            })
-    } else {
-        BasicComponent(startAction = icon, onClick = { onOpen(app) },
-            endActions = { Icon(painterResource(R.drawable.ic_app_icon_chevron), contentDescription = null,
-                modifier = Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondaryVariant) }) {
-            for ((value, primary) in listOf(app.label to true, app.packageName to false)) {
-                val match = if (query.isEmpty()) -1 else value.indexOf(query, ignoreCase = true)
-                val label = buildAnnotatedString {
-                    if (match < 0) append(value) else {
-                        append(value.substring(0, match))
-                        withStyle(SpanStyle(color = color)) { append(value.substring(match, match + query.length)) }
-                        append(value.substring(match + query.length))
-                    }
+            } else Icon(painterResource(R.drawable.ic_app_icon_chevron), contentDescription = null,
+                modifier = Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondaryVariant)
+        }
+    }) {
+        for ((value, primary) in listOf(app.label to true, app.packageName to false)) {
+            val match = if (query.isEmpty()) -1 else value.indexOf(query, ignoreCase = true)
+            val label = buildAnnotatedString {
+                if (match < 0) append(value) else {
+                    append(value.substring(0, match))
+                    withStyle(SpanStyle(color = color)) { append(value.substring(match, match + query.length)) }
+                    append(value.substring(match + query.length))
                 }
-                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = if (primary) COUITheme.textStyles.bodyL else COUITheme.textStyles.bodyS,
-                    color = if (primary) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondaryVariant)
             }
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = if (primary) COUITheme.textStyles.bodyL else COUITheme.textStyles.bodyS,
+                color = if (primary) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }

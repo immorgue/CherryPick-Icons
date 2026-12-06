@@ -11,8 +11,9 @@ android {
         applicationId = "com.cosmod.launcherglass"
         minSdk = 31
         targetSdk = 35
-        versionCode = 573
-        versionName = "0.3.273"
+        versionCode = 600
+        versionName = "0.3.3"
+        buildConfigField("boolean", "STARTUP_DIAGNOSTICS", "false")
     }
 
     signingConfigs {
@@ -37,6 +38,12 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        create("diagnostic") {
+            initWith(getByName("release"))
+            matchingFallbacks.add("release")
+            versionNameSuffix = "-diagnostic"
+            buildConfigField("boolean", "STARTUP_DIAGNOSTICS", "true")
+        }
     }
 
     compileOptions {
@@ -55,7 +62,7 @@ android {
 
     androidResources {
         // LSPosed and the launcher can hold code and resources from different APK versions.
-        additionalParameters.addAll(listOf("--stable-ids", file("stable-drawable-ids.txt").absolutePath))
+        additionalParameters.addAll(listOf("--stable-ids", file("stable-resource-ids.txt").absolutePath))
     }
 
     lint {
