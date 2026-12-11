@@ -148,6 +148,7 @@ internal object WorkspaceIconWarmup {
     }
 
     fun repaintPrepared(host: View) {
+        IconGlassHook.reRecordPreparedFolderPreview(host)
         host.invalidate()
         val pager = workspace?.get() ?: return
         var child = host

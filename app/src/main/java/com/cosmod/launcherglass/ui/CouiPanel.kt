@@ -13,7 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.StringRes
 import com.cosmod.launcherglass.R
-import com.google.android.material.color.MaterialColors
+import com.cosmod.launcherglass.ui.kbe.settingsViewColor
 import com.google.android.material.R as M
 import kotlin.math.roundToInt
 
@@ -26,7 +26,7 @@ internal class CouiPanel(private val activity: Activity) {
             radius = dp(28).toFloat()
             cardElevation = 0f
             strokeWidth = 0
-            setCardBackgroundColor(MaterialColors.getColor(this, M.attr.colorSurfaceContainer))
+            setCardBackgroundColor(settingsViewColor(context, M.attr.colorSurfaceContainer))
             ContinuousOutline.apply(this) { radius }
             addView(content(dialog))
         })
@@ -48,14 +48,14 @@ internal class CouiPanel(private val activity: Activity) {
                 addView(TextView(context).apply {
                     setText(title)
                     textSize = 20f
-                    setTextColor(MaterialColors.getColor(this, M.attr.colorOnSurface))
+                    setTextColor(settingsViewColor(context, M.attr.colorOnSurface))
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     isAccessibilityHeading = true
                 })
                 addView(TextView(context).apply {
                     setText(message)
                     textSize = 14f
-                    setTextColor(MaterialColors.getColor(this, M.attr.colorOnSurfaceVariant))
+                    setTextColor(settingsViewColor(context, M.attr.colorOnSurfaceVariant))
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
                 val actions = LinearLayout(context).apply {
                     orientation = if (resources.configuration.fontScale >= 1.3f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL

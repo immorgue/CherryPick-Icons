@@ -107,7 +107,8 @@ internal fun AppIconList(state: AppIconListState, edgeToEdge: Boolean, presetIsD
                 spec.layer2, spec.mode2), shape)
         }
     }
-    COUITheme(colors = if (dark) darkColorScheme() else lightColorScheme()) {
+    COUITheme(colors = if (edgeToEdge) com.cosmod.launcherglass.ui.kbe.rememberSettingsColorScheme(dark)
+        else if (dark) darkColorScheme() else lightColorScheme()) {
         Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
             CompositionLocalProvider(LocalMaterialBackdrop provides provider) {
                 AppIconListContent(state, edgeToEdge, presetIsDefault, backdrop, toolbarBackdrop, onBack, onOpen, onReset, onApplyPreset)

@@ -11,8 +11,8 @@ android {
         applicationId = "com.cosmod.launcherglass"
         minSdk = 31
         targetSdk = 35
-        versionCode = 600
-        versionName = "0.3.3"
+        versionCode = 601
+        versionName = "0.3.4"
         buildConfigField("boolean", "STARTUP_DIAGNOSTICS", "false")
     }
 
@@ -62,6 +62,7 @@ android {
 
     androidResources {
         // LSPosed and the launcher can hold code and resources from different APK versions.
+        noCompress += "ogg"
         additionalParameters.addAll(listOf("--stable-ids", file("stable-resource-ids.txt").absolutePath))
     }
 
@@ -81,6 +82,5 @@ dependencies {
     implementation("androidx.navigationevent:navigationevent:1.1.2")
     implementation("androidx.navigationevent:navigationevent-compose:1.1.2")
     implementation("com.google.android.material:material:1.12.0")
-    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
+    implementation(project(":coui"))
 }

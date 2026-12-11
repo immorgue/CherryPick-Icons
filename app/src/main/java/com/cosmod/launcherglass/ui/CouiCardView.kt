@@ -9,7 +9,7 @@ import android.view.View
 import androidx.core.view.doOnLayout
 import com.cosmod.launcherglass.util.ContinuousCorners
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.color.MaterialColors
+import com.cosmod.launcherglass.ui.kbe.settingsViewColor
 import com.google.android.material.R as M
 import kotlin.math.roundToInt
 
@@ -40,7 +40,7 @@ internal class CouiCardView(context:Context):MaterialCardView(context) {
                 radius = (if (inner) 14 else 22) * density
                 cardElevation = 0f
                 strokeWidth = 0
-                setCardBackgroundColor(MaterialColors.getColor(this, M.attr.colorSurfaceContainer))
+                setCardBackgroundColor(settingsViewColor(context, M.attr.colorSurfaceContainer))
                 val inset = (contentInset * density).roundToInt()
                 setContentPadding(0, inset, 0, inset)
                 ContinuousOutline.apply(this) { radius }

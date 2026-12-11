@@ -19,6 +19,12 @@ class AutoIconStyleTest {
         assertEquals(AutoIconStyle.TINTED,AutoIconStyle.defaults.getValue(AutoIconStyle.LOOK))
         assertEquals(0,AutoIconStyle.defaults.getValue(AutoIconStyle.SOURCE))
     }
+    @Test fun offPersistsAlongsideLegacyDarkAndDrawerStylingDefaultsToOn() {
+        assertTrue(AutoIconStyle.OFF in AutoIconStyle.range(AutoIconStyle.LOOK))
+        assertEquals(AutoIconStyle.OFF,AutoIconStyle.visibleLook(AutoIconStyle.OFF))
+        assertEquals(AutoIconStyle.DEFAULT,AutoIconStyle.visibleLook(AutoIconStyle.DARK))
+        assertEquals(true,AutoIconStyle.switches[AutoIconStyle.DRAWER_STYLING])
+    }
     @Test fun bitmapReliefPreservesContrastAndTransparency() {
         val source=intArrayOf(0,0xff202020.toInt(),0xff808080.toInt(),0xffeeeeee.toInt())
         val result=AutoGlyphTone.apply(source,2,2,0xff80c0ff.toInt(),true)

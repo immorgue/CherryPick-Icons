@@ -26,6 +26,14 @@ class SettingsNavigationTest {
         assertTrue(restored.back());assertEquals(SettingsScreen.DESKTOP,restored.current)
     }
 
+    @Test fun removingCatalogPreservesSavedAppIconScreens() {
+        val restored=SettingsNavigation(intArrayOf(0,2,18,19,20))
+        assertEquals(SettingsScreen.APP_ICON_EDITOR,restored.current)
+        assertTrue(restored.back());assertEquals(SettingsScreen.APP_ICONS,restored.current)
+        assertTrue(restored.back());assertEquals(SettingsScreen.APP,restored.current)
+        assertArrayEquals(intArrayOf(0,2),restored.save())
+    }
+
     @Test fun slidingThroughTabsOnlyCommitsTheFinalSelection() {
         val nav=SettingsNavigation()
         assertTrue(nav.previewTab(SettingsScreen.MODULE))

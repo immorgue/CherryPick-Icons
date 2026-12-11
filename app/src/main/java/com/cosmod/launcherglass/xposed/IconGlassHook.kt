@@ -21,6 +21,7 @@ object IconGlassHook {
     private val recording=ThreadLocal<Boolean>()
     internal fun isRecordingNative()=recording.get()==true
     private val drawingView=ThreadLocal<View?>()
+    private val folderPreviewOwner=ThreadLocal<View?>()
     private val loadingView=ThreadLocal<View?>()
     private val previewTransform=ThreadLocal<Matrix?>()
     private val previewCanvas=ThreadLocal<Canvas?>()
@@ -226,6 +227,18 @@ object IconGlassHook {
         }
         return hosts[drawable]?.get()?.takeIf {it.isAttachedToWindow}
     }
+    private fun drawerHost(name:String)=name.contains("allapps.") || name.contains("AllApps")
+    private fun isDrawer(view:View?):Boolean {
+        var current=view
+        repeat(16) {
+            val node=current ?: return false
+            if(drawerHost(node.javaClass.name))return true
+            current=node.parent as? View
+        }
+        return false
+    }
+    internal fun mayStyle(drawable:Drawable,owner:View?=null)=FeaturePolicy.icons &&
+        (FeaturePolicy.drawerStyling || !isDrawer(owner ?: host(drawable)))
     internal fun displayedIconBounds(view:View):Rect? = try {
         Rect().also {HookReflection.callMethod(view,"getIconBounds",it)}.takeUnless {it.isEmpty}
     }catch(_:Throwable){null}
@@ -254,7 +267,7 @@ object IconGlassHook {
             val current=node ?: return@repeat
             val name=current.javaClass.name
             if(name.contains("folder.") || name.contains("FolderIcon"))folder=true
-            if(name.contains("allapps.") || name.contains("AllApps"))drawer=true
+            if(drawerHost(name))drawer=true
             node=current.parent as? View
         }
         val metrics=view.resources.displayMetrics
@@ -263,6 +276,9 @@ object IconGlassHook {
             .also {if(!transition && !scaled)viewAnchors[view]=it}
     }
     fun invalidateFolderPreviews(){revision++}
+    internal fun reRecordPreparedFolderPreview(view:View) {
+        if(view.javaClass.simpleName.contains("FolderIcon"))returnedPreviewOwners[view]=true
+    }
     fun invalidateShaders(){IconMaterialRenderer.clear();ParentBackdrop.clear();GlyphMaterialRenderer.clear();revision++}
     private data class RepaintStamp(val x:Int,val y:Int,val w:Int,val h:Int,val scroll:Int,val wallpaper:Bitmap?,val revision:Long)
     private val repaintStamps=WeakHashMap<View,RepaintStamp>()
@@ -317,6 +333,7 @@ object IconGlassHook {
         for(reference in registeredViews()){
             val view=reference.get() ?: continue
             if(beforeDraw!=null && view.rootView!==beforeDraw)continue
+            if(onlyChangedDrawerSamples && !FeaturePolicy.drawerStyling && isDrawer(view))continue
             if(workspace!=null && !IconMaterialRenderer.isWorkspaceSample(view,null,workspace))continue
             if(NativeSurfaceLive.ownsSource(view) || !view.isAttachedToWindow || !view.isShown)continue
             world.reset()
@@ -397,7 +414,7 @@ object IconGlassHook {
         val generation=bitmap?.generationId ?: 0
         val retained=rawFrames[drawable]
         retained?.takeIf {it.tick==tick && it.generation==generation && it.width==drawable.bounds.width() && it.height==drawable.bounds.height()}?.let {return it.bitmap}
-        val owner=drawingView.get()
+        val owner=folderPreviewOwner.get() ?: drawingView.get()
         val async=!NativeSurfaceLive.isSampling && WorkspaceIconWarmup.canCaptureOffThread(owner) && failedRawCaptures[drawable]!=true
         if(async && rawCaptures.containsKey(drawable))return retained?.bitmap
         val old=Rect(drawable.bounds)
@@ -461,7 +478,8 @@ object IconGlassHook {
         }catch(_:Throwable){}
         Oxygen16IconSupport.background(drawable)?.let {return it}
         val bitmap=raw(drawable) ?: return null
-        if(!NativeSurfaceLive.isSampling && WorkspaceIconWarmup.deferColdIcon(bitmap,drawingView.get()))return null
+        if(!NativeSurfaceLive.isSampling && WorkspaceIconWarmup.deferColdIcon(bitmap,
+                folderPreviewOwner.get() ?: drawingView.get()))return null
         return IconBitmapProcessor.getOrProcess(bitmap)
     }
     private data class LayerCache(val revision:Long,val source:Bitmap?,val generation:Int,val palette:IconPalette,val layers:ProcessedIcon?,val width:Int,val height:Int,val compatibility:Long,val specialPackage:String?)
@@ -604,6 +622,7 @@ object IconGlassHook {
     }
     /** Live complete material for one native animation. No global last-app state. */
     private fun snapshot(original:Drawable,backgroundOnly:Boolean=false,explicitHost:View?=null):Drawable? {
+        if(!mayStyle(original,explicitHost))return null
         val complete=Oxygen16IconSupport.snapshotParts(original) ?: cachedLayers(original) ?: run {
             GlassLogger.i("MaterialEngine","No material layers for animation: ${original.javaClass.name}, raw=${raw(original)?.width}")
             return null
@@ -621,7 +640,7 @@ object IconGlassHook {
         return object:Drawable(){
             private val paint=Paint()
             override fun draw(canvas:Canvas){
-                if(!PrefsHelper.enabled){
+                if(!PrefsHelper.enabled || !mayStyle(original,owner)){
                     val old=Rect(original.bounds)
                     try {original.bounds=this.bounds;original.draw(canvas)}finally{original.bounds=old}
                     return
@@ -667,6 +686,7 @@ object IconGlassHook {
         @Deprecated("Deprecated in Java")override fun getOpacity()=PixelFormat.TRANSLUCENT
     }
     private fun drawMaterial(drawable:Drawable,canvas:Canvas,bounds:Rect):Boolean {
+                if(!FeaturePolicy.icons)return false
                 // Never extract an icon from a composed drag preview snapshot.
                 if(nativeDrawables.containsKey(drawable) || DragPreviewMaterial.isPreview(drawable))return false
                 if(bounds.isEmpty)return false
@@ -680,6 +700,7 @@ object IconGlassHook {
                 // composed snapshot for a second time.
                 val surfaceSource=NativeSurfaceLive.materialSource
                 val owner=surfaceSource ?: host(drawable)
+                if(!mayStyle(drawable,owner))return false
                 // OEM edit-mode select dots record this icon again into their
                 // own node, often as a fresh constantState copy per draw. Show
                 // the element's own material: no per-copy layers or sampler.
@@ -786,6 +807,7 @@ object IconGlassHook {
      * lifted backdrops follow the dragged position.
      */
     internal fun drawDragIcon(icon:Drawable,canvas:Canvas,bounds:Rect,owner:View,alpha:Int,mini:Boolean,lift:Boolean=!mini):Boolean {
+        if(!mayStyle(icon,DragPreviewMaterial.sourceContext()))return false
         if(bounds.isEmpty)return false
         if(canvas.quickReject(bounds.left.toFloat(),bounds.top.toFloat(),bounds.right.toFloat(),bounds.bottom.toFloat()))return true
         if(SpecialIconSupport.isContainer(icon))return false
@@ -937,6 +959,22 @@ object IconGlassHook {
             })
         }
         val previewManager=HookReflection.findClassIfExists("com.android.launcher3.folder.PreviewItemManager",loader)
+        if(previewManager!=null)ModuleHooks.hookAllMethods(previewManager,"draw",object:HookCallback(){
+            override fun beforeHookedMethod(param:MethodHookParam){
+                if(!PrefsHelper.enabled || !FeaturePolicy.icons || recording.get()==true ||
+                    param.args.firstOrNull() !is Canvas)return
+                val owner=NativeIconAccess.field(param.thisObject,"mIcon") as? View ?: return
+                // Native folder tiles are recorded into a Drawable's RenderNode, without a
+                // BubbleTextView draw scope. Queue their cold hardware bitmaps with the folder.
+                param.setObjectExtra("priorPreviewOwner",folderPreviewOwner.get())
+                param.setObjectExtra("previewOwnerSet",true)
+                folderPreviewOwner.set(owner)
+            }
+            override fun afterHookedMethod(param:MethodHookParam){
+                if(param.getObjectExtra("previewOwnerSet")==true)
+                    folderPreviewOwner.set(param.getObjectExtra("priorPreviewOwner") as? View)
+            }
+        })
         if(previewManager!=null)ModuleHooks.hookAllMethods(previewManager,"drawPreviewItem",object:HookCallback(){
             override fun beforeHookedMethod(param:MethodHookParam){
                 if(!PrefsHelper.enabled || recording.get()==true)return
@@ -971,7 +1009,7 @@ object IconGlassHook {
                 previewCanvas.set(canvas)
                 try {
                     val drawable=param.thisObject as? Drawable ?: return
-                    val owner=host(drawable) ?: return
+                    val owner=host(drawable) ?: folderPreviewOwner.get() ?: return
                     val snapshot=TransitionCapture.captures(canvas)
                     if(canvas.isHardwareAccelerated && !snapshot && Looper.myLooper()==Looper.getMainLooper()){
                         val page=previewPages.getOrPut(drawable,::PreviewPagePose)
@@ -1080,7 +1118,7 @@ object IconGlassHook {
     private val contextualIcons=WeakHashMap<Drawable,ContextualIcon>()
     /** Shortcut drawables can keep the circle outside mBitmap; capture that layer too. */
     private fun drawContextualIcon(drawable:Drawable,canvas:Canvas,view:View):Boolean {
-        if(!PrefsHelper.enabled || !FeaturePolicy.icons)return false
+        if(!PrefsHelper.enabled || !mayStyle(drawable,view))return false
         val bounds=drawable.bounds
         if(bounds.isEmpty || drawable is ColorDrawable)return false
         val source=contextualIcons[drawable]?.takeIf {it.width==bounds.width() && it.height==bounds.height()}?.source

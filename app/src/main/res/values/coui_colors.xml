@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- COUI light color scheme, composited over its settings surface. -->
-    <color name="coui_primary">#242424</color>
+    <color name="coui_primary">@android:color/system_accent1_600</color>
     <color name="coui_on_accent">#FFFFFF</color>
-    <color name="coui_accent_surface">#DEDEDE</color>
-    <color name="coui_surface">#F1F1F1</color>
+    <color name="coui_accent_surface">@android:color/system_accent1_100</color>
+    <color name="coui_surface">@android:color/system_neutral1_50</color>
     <color name="coui_card">#FFFFFF</color>
-    <color name="coui_raised">#E6E6E6</color>
-    <color name="coui_on_surface">#191919</color>
-    <color name="coui_secondary_text">#6B6B6B</color>
+    <color name="coui_raised">@android:color/system_neutral2_100</color>
+    <color name="coui_on_surface">#E6000000</color>
+    <color name="coui_secondary_text">#8A000000</color>
     <color name="coui_divider">#1F000000</color>
-    <color name="coui_navigation">#F0F0F0</color>
+    <color name="coui_navigation">@android:color/system_neutral1_50</color>
     <color name="coui_destructive">#B3262F</color>
 </resources>

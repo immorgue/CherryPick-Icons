@@ -12,17 +12,74 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import com.cosmod.launcherglass.util.ContinuousCorners
+import kotlin.math.abs
 
 /** Draws the moving page and its scrim over the previous page. */
 internal class ModulePageHost(context: Context):FrameLayout(context) {
     var motion:ModulePageMotion?=null
     var sliding=false
-    override fun onInterceptTouchEvent(event:MotionEvent):Boolean =
-        sliding || motion!=null || super.onInterceptTouchEvent(event)
-    override fun onTouchEvent(event:MotionEvent):Boolean = sliding || motion!=null || super.onTouchEvent(event)
+    var adjacentTab: ((Int) -> SettingsScreen?)? = null
+    var onSwipeTab: ((SettingsScreen) -> Unit)? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var startX = 0f
+    private var startY = 0f
+    private var trackingTab = false
+    private var swipeTarget: SettingsScreen? = null
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (sliding || motion != null) return true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                startX = event.x
+                startY = event.y
+                swipeTarget = null
+                trackingTab = adjacentTab?.invoke(1) != null || adjacentTab?.invoke(-1) != null
+            }
+            MotionEvent.ACTION_MOVE -> if (trackingTab) {
+                val dx = event.x - startX
+                val dy = abs(event.y - startY)
+                if (dy > touchSlop && dy >= abs(dx)) trackingTab = false
+                else if (abs(dx) > touchSlop && abs(dx) > dy * 1.3f) {
+                    swipeTarget = tabInDirection(dx)
+                    return swipeTarget != null
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> trackingTab = false
+        }
+        return super.onInterceptTouchEvent(event)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (sliding || motion != null) return true
+        if (event.actionMasked == MotionEvent.ACTION_MOVE && trackingTab && swipeTarget == null) {
+            val dx = event.x - startX
+            val dy = abs(event.y - startY)
+            if (dy > touchSlop && dy >= abs(dx)) trackingTab = false
+            else if (abs(dx) > touchSlop && abs(dx) > dy * 1.3f) swipeTarget = tabInDirection(dx)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            val target = swipeTarget
+            val dx = event.x - startX
+            swipeTarget = null
+            trackingTab = false
+            if (target != null && abs(dx) > touchSlop * 3 && tabInDirection(dx) == target) onSwipeTab?.invoke(target)
+            return target != null || super.onTouchEvent(event)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            swipeTarget = null
+            trackingTab = false
+        }
+        return trackingTab || super.onTouchEvent(event)
+    }
+
+    private fun tabInDirection(dx: Float): SettingsScreen? {
+        val forward = (dx < 0f) != (layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        return adjacentTab?.invoke(if (forward) 1 else -1)
+    }
     override fun drawChild(canvas:Canvas,child:View,drawingTime:Long):Boolean {
         val moving=motion
         if(moving==null || child!==moving.front)return super.drawChild(canvas,child,drawingTime)

@@ -2,23 +2,18 @@ package com.cosmod.launcherglass.ui
 
 import android.content.Context
 import android.view.MotionEvent
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
+import android.view.ViewConfiguration
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -32,11 +27,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.basic.SliderDefaults
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The same Slider composable used by Full COUI Catalog. */
 internal open class CouiSlider(context: Context, private val accent: Int? = null, private val rail: Int? = null,
-    heightDp: Int = 48, private val insetDp: Float = 12f, forceDark: Boolean = false
+    heightDp: Int = 48, private val insetDp: Float = 0f, forceDark: Boolean = false
 ) : CouiComposeControl(context, heightDp) {
     var value by mutableFloatStateOf(0f)
     var valueFrom by mutableFloatStateOf(0f)
@@ -49,9 +45,10 @@ internal open class CouiSlider(context: Context, private val accent: Int? = null
         private set
     protected var gradient by mutableStateOf<List<Color>?>(null)
     private var active by mutableStateOf(true)
-    private var touching by mutableStateOf(false)
     private var label by mutableStateOf("")
-    private val finish = Runnable { finishChange() }
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var pendingDown: MotionEvent? = null
+    private var forwardingTouch = false
 
     init {
         content(forceDark) {
@@ -66,20 +63,12 @@ internal open class CouiSlider(context: Context, private val accent: Int? = null
                 foregroundColor = Color(accent), backgroundColor = Color(rail)
             ) else track
             Box(Modifier.fillMaxSize().padding(horizontal = insetDp.dp), contentAlignment = Alignment.Center) {
-                if (colors != null) {
-                    val height by animateFloatAsState(if (touching) 28f else 20f, spring(stiffness = 158f))
-                    val stops = if (rtl) colors.reversed() else colors
-                    Box(Modifier.fillMaxWidth().height(height.dp).background(
-                        Brush.horizontalGradient(stops.map { if (active) it else it.copy(alpha = .42f) }),
-                        RoundedCornerShape(percent = 50)
-                    ))
-                }
                 Slider(
                     value = value, onValueChange = ::changeValue, onValueChangeFinished = ::finishChange,
                     valueRange = valueFrom..valueTo.coerceAtLeast(valueFrom + .001f),
                     enabled = active, steps = if (fractionCount in 2..10) fractionCount - 1 else 0,
                     startFromMiddle = startFromMiddle && fractionCount !in 2..10,
-                    material = true, colors = gradientTrack,
+                    material = true, colors = gradientTrack, trackGradient = colors,
                     modifier = Modifier.fillMaxWidth()
                         .semantics { if (label.isNotEmpty()) contentDescription = label }
                         .onPreviewKeyEvent { event ->
@@ -106,13 +95,9 @@ internal open class CouiSlider(context: Context, private val accent: Int? = null
         isEditing = true
         value = bounded
         onValueChanged?.invoke(bounded)
-        // Accessibility setProgress does not call onValueChangeFinished.
-        removeCallbacks(finish)
-        if (!touching) postDelayed(finish, 180)
     }
 
     private fun finishChange() {
-        removeCallbacks(finish)
         if (!isEditing) return
         isEditing = false
         onFinish?.invoke(value)
@@ -120,19 +105,52 @@ internal open class CouiSlider(context: Context, private val accent: Int? = null
 
     fun commitValue() = finishChange()
     fun discardPendingChange() {
-        removeCallbacks(finish)
         isEditing=false
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { removeCallbacks(finish); touching = true }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                touching = false
-                if (isEditing) postOnAnimation(finish)
+            MotionEvent.ACTION_DOWN -> {
+                clearPendingTouch()
+                forwardingTouch = false
+                if (!isEnabled) return super.dispatchTouchEvent(event)
+                // Compose can ask its parent not to intercept as soon as it handles a press.
+                // Wait for a horizontal gesture (or a tap) before handing it the down event.
+                pendingDown = MotionEvent.obtain(event)
+                return true
             }
+            MotionEvent.ACTION_MOVE -> pendingDown?.let { down ->
+                val dx = abs(event.rawX - down.rawX)
+                val dy = abs(event.rawY - down.rawY)
+                if (dx > touchSlop && dx > 1.25f * dy) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    startForwardingTouch(down)
+                } else {
+                    if (dy > touchSlop) clearPendingTouch()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> clearPendingTouch()
+            MotionEvent.ACTION_UP -> pendingDown?.let(::startForwardingTouch)
+            MotionEvent.ACTION_CANCEL -> clearPendingTouch()
         }
-        return super.dispatchTouchEvent(event)
+        if (forwardingTouch) {
+            super.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) finishChange()
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+            forwardingTouch = false
+        return true
+    }
+
+    private fun startForwardingTouch(down: MotionEvent) {
+        forwardingTouch = super.dispatchTouchEvent(down)
+        clearPendingTouch()
+    }
+
+    private fun clearPendingTouch() {
+        pendingDown?.recycle()
+        pendingDown = null
     }
 
     override fun setEnabled(enabled: Boolean) {
@@ -145,8 +163,9 @@ internal open class CouiSlider(context: Context, private val accent: Int? = null
     }
 
     override fun onDetachedFromWindow() {
+        clearPendingTouch()
+        forwardingTouch = false
         finishChange()
-        touching = false
         super.onDetachedFromWindow()
     }
 

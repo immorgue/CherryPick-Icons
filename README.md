@@ -1,6 +1,6 @@
 # CherryPick Icons
 
-**v0.3.3** · [Релизы / releases](https://github.com/immorgue/CherryPick-Icons/releases) · [Ченжлог / changelog](CHANGELOG.md) · [Совместимость / compatibility](COMPATIBILITY.md)
+**v0.3.4** · [Релизы / releases](https://github.com/immorgue/CherryPick-Icons/releases) · [Ченжлог / changelog](CHANGELOG.md) · [Совместимость / compatibility](COMPATIBILITY.md)
 
 Для этой версии нужен LSPosed с поддержкой libxposed API 102. После обновления перезапустите лаунчер.
 
@@ -19,10 +19,10 @@ This version requires LSPosed with libxposed API 102 support. Restart the launch
 
 ### Возможности
 
-- Автооформление иконок с режимами Default, Clear и Tinted. Оттенок можно подобрать по обоям или вручную через Customize в режиме редактирования рабочего стола.
+- Автооформление иконок с режимами Off, Default, Clear и Tinted и отдельным выбором для списка приложений. Оттенок можно подобрать по обоям или вручную через Customize в режиме редактирования рабочего стола.
 - Liquid Glass на базе Kyant, Frosted, Christmas и режим «Только цвет». У дока, папок и мультипапок свои настройки. На иконках можно включить анимированный снег.
 - Стекло для совместимых виджетов фото, часов и погоды. Живое и статичное размытие обоев.
-- Интерфейс COUI на русском и английском с пресетами оформления, превью рабочего стола, импортом и экспортом.
+- Интерфейс COUI на базе CPI-KBE-S от Kostubet. Три темы, выбор языка и пресеты оформления с превью рабочего стола, импортом и экспортом. [Kostubet Topics](https://t.me/KostubetTopics)
 - Настройки разметки рабочего стола, включая положение элементов, размеры и отступы.
 - Редактор логотипов отдельных приложений с поиском, предпросмотром, настройкой размера и смещения.
 - Опциональные анимации приложений в стиле iOS и экспериментальный музыкальный островок.
@@ -72,6 +72,12 @@ APK появится в `app/build/outputs/apk/release/app-release.apk`.
 Исторические ссылки `../scratch/...` в архитектурных заметках относятся к локальным
 проверкам разработчика и не входят в публичные исходники.
 
+### Собственный перевод
+
+1. Скопируйте нужные XML-файлы со строками из [английских ресурсов](app/src/main/res/values) в `app/src/main/res/values-<язык>/`. Для регионального варианта используйте формат Android, например `values-b+pt+BR`.
+2. Переведите текст в элементах `string`, `string-array` и `plurals`. Сохраните имена ресурсов, подстановки вроде `%1$d` и экранирование XML. Пропустите элементы с `translatable="false"` и добавьте нужные языку формы множественного числа.
+3. Добавьте код BCP 47 в [locales_config.xml](app/src/main/res/xml/locales_config.xml). После сборки язык появится в CherryPick и в системных настройках языка приложения. Для включения перевода в проект откройте PR.
+
 ### Благодарности и лицензия
 
 Спасибо [PixelLauncherEnhanced](https://github.com/Mahmud0808/PixelLauncherEnhanced) / Mahmud0808 за разрешение на использование файлов.
@@ -95,10 +101,10 @@ and creating the interface.
 
 ### Features
 
-- Auto icon styling with Default, Clear, and Tinted. The Customize menu in home screen edit mode lets you use a wallpaper-based tint or pick one manually.
+- Auto icon styling with Off, Default, Clear, and Tinted, plus a separate app drawer setting. The Customize menu in home screen edit mode lets you use a wallpaper-based tint or pick one manually.
 - Kyant-based Liquid Glass, Frosted, Christmas, and Color Only. The dock, folders, and multi-folders have their own settings. Icons can show animated snow.
 - Glass for compatible photo, clock, and weather widgets. Live and static wallpaper blur.
-- COUI interface in English and Russian with saved appearance presets, desktop previews, and preset import and export.
+- COUI interface based on Kostubet's CPI-KBE-S. Three themes, a language picker, and saved appearance presets with home screen previews, import, and export. [Kostubet Topics](https://t.me/KostubetTopics)
 - Desktop layout controls for vertical positions, item sizes, and spacing.
 - Per-app logo editor with search, previews, size, and position controls.
 - Optional iOS-style app animations and an experimental music island.
@@ -147,6 +153,12 @@ Updating an installed APK requires the same signing certificate.
 
 Historical `../scratch/...` links in the architecture notes refer to local developer
 validation artifacts and are not included in the published source.
+
+### Adding a translation
+
+1. Copy the XML files with text from the [English resources](app/src/main/res/values) into `app/src/main/res/values-<language>/`. For a regional locale, use the Android directory format, such as `values-b+pt+BR`.
+2. Translate the contents of `string`, `string-array`, and `plurals` entries. Keep resource names, placeholders such as `%1$d`, and Android XML escaping. Skip entries marked `translatable="false"` and include the plural forms required by the language.
+3. Add the BCP 47 tag to [locales_config.xml](app/src/main/res/xml/locales_config.xml). After rebuilding, the language appears in CherryPick and in Android's per-app language settings. Open a PR to contribute the translation.
 
 ### Credits and license
 

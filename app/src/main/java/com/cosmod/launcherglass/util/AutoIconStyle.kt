@@ -52,11 +52,13 @@ object AutoIconStyle {
     const val TONE = "auto_icons_blur_tone"
     const val LOCATIONS = "auto_icons_blur_locations"
     const val DRAWER = "auto_icons_drawer_blur"
+    const val DRAWER_STYLING = "auto_icons_drawer_styling"
     const val FOLDER_ICONS = "auto_icons_folder_icon_blur"
     const val DEFAULT = 0
     const val DARK = 1
     const val CLEAR = 2
     const val TINTED = 3
+    const val OFF = 4
     const val FROSTED = 0
     const val LIQUID = 1
     const val COLOR_ONLY = 2
@@ -75,10 +77,10 @@ object AutoIconStyle {
         CHRISTMAS_SATURATION to 32, CHRISTMAS_BRIGHTNESS to 96, CHRISTMAS_SEED to 0,
         CHRISTMAS_BLUR_RADIUS to 2, CHRISTMAS_BLUR_LIGHTENING to 57, BLOOM_STRENGTH to 0, BLOOM_SPREAD to 50, BLOOM_LAYER to BLOOM_BOTH)
     val switches = mapOf(BACKGROUND to true, BLUR to true, TONE to true, LOCATIONS to true,
-        DRAWER to true, FOLDER_ICONS to true, LOGO_COLOR to false, CHRISTMAS_BLUR to true, ICON_SNOW to false)
+        DRAWER to true, DRAWER_STYLING to true, FOLDER_ICONS to true, LOGO_COLOR to false, CHRISTMAS_BLUR to true, ICON_SNOW to false)
     fun range(key: String): IntRange = when (key) {
         ENGINE, SOURCE -> 0..1
-        LOOK -> 0..3
+        LOOK -> DEFAULT..OFF
         THEME, DEFAULT_THEME -> 0..2
         MATERIAL -> 0..CHRISTMAS
         BLOOM_LAYER -> BLOOM_WALLPAPER..BLOOM_BOTH
@@ -114,8 +116,15 @@ object AutoIconStyle {
         if(enabled(settings,TONE))value(settings,BACKDROP_VIBRANCY) else 100
     internal fun opacity(settings: android.os.Bundle, look: Int, dark: Boolean): Int =
         value(settings,OPACITY).takeIf { enabled(settings,TONE) && it>=0 } ?: opacity(look,dark)
-    internal fun visibleLook(look:Int):Int = if(look==DARK)DEFAULT else look.coerceIn(DEFAULT,TINTED)
-    internal fun themeKey(look:Int):String = if(visibleLook(look)==DEFAULT)DEFAULT_THEME else THEME
+    internal fun visibleLook(look:Int):Int = when(look) {
+        DARK -> DEFAULT
+        OFF -> OFF
+        else -> look.coerceIn(DEFAULT,TINTED)
+    }
+    internal fun themeKey(look:Int):String = when(visibleLook(look)) {
+        DEFAULT,OFF -> DEFAULT_THEME
+        else -> THEME
+    }
     internal fun defaultDark(theme:Int,nativeDark:Boolean):Boolean =
         IconColorTheme.isDark(theme,nativeDark)
     internal fun materialMode(material:Int,hasLens:Boolean) = when {

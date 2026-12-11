@@ -3,7 +3,6 @@ package com.cosmod.launcherglass.ui
 import android.content.Context
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,12 +25,11 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarItem
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The navigation demo's catalog component inside the app's existing tab host. */
 internal class CouiFloatingNavigationBar(context: Context, labels: List<String>, icons: List<Int>,
-    source: (() -> View?)? = null, private val slide: ((index: Int, finished: Boolean) -> Unit)? = null,
+    source: (() -> View?)? = null,
     private val reserveDragRoom: Boolean = false,
     choose: (Int) -> Unit
 ) : CouiComposeControl(context, if (reserveDragRoom) OVERFLOW_HEIGHT_DP else HEIGHT_DP) {
@@ -56,15 +54,6 @@ internal class CouiFloatingNavigationBar(context: Context, labels: List<String>,
         true
     }
     private val selected = mutableIntStateOf(0)
-    private val itemCoordinates = arrayOfNulls<LayoutCoordinates>(labels.size)
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private var pointer = MotionEvent.INVALID_POINTER_ID
-    private var downX = 0f
-    private var downY = 0f
-    private var startIndex = 0
-    private var slideIndex = 0
-    private var dragging = false
-    private var suppressNativeClick = false
 
     init {
         clipChildren = false
@@ -96,10 +85,7 @@ internal class CouiFloatingNavigationBar(context: Context, labels: List<String>,
                     labels.forEachIndexed { index, label ->
                         FloatingNavigationBarItem(selected = selected.intValue == index,
                             icon = ImageVector.vectorResource(icons[index]), label = label,
-                            modifier = if (slide == null) Modifier else Modifier.onGloballyPositioned {
-                                itemCoordinates[index] = it
-                            },
-                            onClick = { if (isEnabled && !suppressNativeClick && selected.intValue != index) choose(index) })
+                            onClick = { if (isEnabled && selected.intValue != index) choose(index) })
                     }
                 }
             }
@@ -119,72 +105,17 @@ internal class CouiFloatingNavigationBar(context: Context, labels: List<String>,
     fun select(index: Int) { selected.intValue = index }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val observer = slide ?: return super.dispatchTouchEvent(event)
         if (!isEnabled) return false
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (reserveDragRoom && !containsTouch(event.rawX, event.rawY)) return false
-                pointer = event.getPointerId(0)
-                downX = event.x
-                downY = event.y
-                startIndex = selected.intValue
-                slideIndex = startIndex
-                dragging = false
-                suppressNativeClick = false
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val index = event.findPointerIndex(pointer)
-                if (index >= 0 && pointer != MotionEvent.INVALID_POINTER_ID) {
-                    if (!dragging) {
-                        val dx = abs(event.getX(index) - downX)
-                        val dy = abs(event.getY(index) - downY)
-                        if (dx > touchSlop && dx > dy) {
-                            dragging = true
-                            suppressNativeClick = true
-                        }
-                    }
-                    if (dragging) {
-                        val category = categoryAt(event.getRawX(index), event.getRawY(index))
-                        if (category >= 0 && category != slideIndex) {
-                            slideIndex = category
-                            observer(category, false)
-                        }
-                    }
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_UP -> {
-                val index = event.actionIndex
-                if (event.actionMasked != MotionEvent.ACTION_POINTER_UP || event.getPointerId(index) == pointer) {
-                    pointer = MotionEvent.INVALID_POINTER_ID
-                    if (dragging) {
-                        super.dispatchTouchEvent(event)
-                        if (event.actionMasked == MotionEvent.ACTION_UP) {
-                            val category = categoryAt(event.getRawX(index), event.getRawY(index))
-                            observer(if (category >= 0) category else slideIndex, true)
-                        } else observer(startIndex, true)
-                        dragging = false
-                        postOnAnimation { if (!dragging) suppressNativeClick = false }
-                        return true
-                    }
-                }
-            }
-        }
-        val handled = super.dispatchTouchEvent(event)
-        return dragging || handled
+        if (reserveDragRoom && event.actionMasked == MotionEvent.ACTION_DOWN &&
+            !containsTouch(event.rawX, event.rawY)) return false
+        return super.dispatchTouchEvent(event)
     }
 
     private fun containsTouch(x: Float, y: Float): Boolean {
-        val track = capsule.value?.takeIf { it.isAttached } ?: return categoryAt(x, y) >= 0
+        val track = capsule.value?.takeIf { it.isAttached } ?: return false
         val start = track.localToScreen(Offset.Zero)
         val end = track.localToScreen(Offset(track.size.width.toFloat(), track.size.height.toFloat()))
         return start.isSpecified && end.isSpecified && x >= start.x && x < end.x && y >= start.y && y < end.y
-    }
-
-    private fun categoryAt(x: Float, y: Float): Int = itemCoordinates.indexOfFirst { item ->
-        if (item?.isAttached != true) return@indexOfFirst false
-        val start = item.localToScreen(Offset.Zero)
-        val end = item.localToScreen(Offset(item.size.width.toFloat(), item.size.height.toFloat()))
-        start.isSpecified && end.isSpecified && x >= start.x && x < end.x && y >= start.y && y < end.y
     }
 
     fun invalidateBackdrop() {

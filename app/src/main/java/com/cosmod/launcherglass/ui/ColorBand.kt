@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 internal class ColorBand(context: Context, val component: Int, compact: Boolean = false,
     insetDp: Float = 20f, forceDark: Boolean = false, heightDp: Int = if (compact) 48 else 56
 ) : CouiSlider(context, heightDp = heightDp,
-    insetDp = (insetDp - 8f).coerceAtLeast(4f), forceDark = forceDark) {
+    insetDp = insetDp, forceDark = forceDark) {
     var monochrome = false
         set(value) {
             if (field == value) return

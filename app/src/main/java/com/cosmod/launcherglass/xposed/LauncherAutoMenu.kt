@@ -436,7 +436,7 @@ internal object LauncherAutoMenu {
             }
             body.addView(header)
             statusSection=section(body,warning)
-            val modeOptions = listOf(Auto.DEFAULT to R.string.ui_auto_icons_default,
+            val modeOptions = listOf(Auto.OFF to R.string.ui_coui_off, Auto.DEFAULT to R.string.ui_auto_icons_default,
                 Auto.CLEAR to R.string.ui_auto_icons_clear, Auto.TINTED to R.string.ui_auto_icons_tinted)
             val modes = row().apply { gravity = Gravity.TOP }
             val tileSize = ((contentWidth - (modeOptions.size-1) * controlGap) / modeOptions.size).coerceIn(1, d(68))
@@ -724,7 +724,7 @@ internal object LauncherAutoMenu {
                 if(when(section){
                     statusSection ->message.isNotEmpty()
                     bandSection ->tint && value(Auto.SOURCE)==1
-                    themeSection ->true
+                    themeSection ->value(Auto.LOOK)!=Auto.OFF
                     else ->false
                 })section.naturalHeight.toFloat()else 0f
             }
@@ -901,6 +901,7 @@ internal object LauncherAutoMenu {
             private var fade:ValueAnimator?=null
             private var dirty=true
             fun settingsChanged(animate:Boolean){
+                if(look==Auto.OFF)return
                 val nativeDark=settings.getBoolean(SettingsProvider.KEY_NATIVE_ICON_DARK,dark(activity))
                 val material=Auto.materialMode(value(Auto.MATERIAL),android.os.Build.VERSION.SDK_INT>=33)
                 val colorOnly=material==MaterialMode.COLOR

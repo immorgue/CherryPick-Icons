@@ -6,7 +6,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.cosmod.launcherglass.util.ContinuousCorners
 import com.cosmod.launcherglass.util.DesktopSizing
-import com.google.android.material.color.MaterialColors
+import com.cosmod.launcherglass.ui.kbe.settingsViewColor
 import com.google.android.material.R as M
 
 /** A selectable layout diagram; the controls below provide accessible equivalents. */
@@ -24,7 +24,7 @@ internal class DesktopPositionPreview(context:Context,private val coui:Boolean=f
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private val outline=Path()
     private fun dp(value:Float)=value*density
-    private fun color(attr:Int)=MaterialColors.getColor(this,attr)
+    private fun color(attr:Int)=settingsViewColor(context,attr)
     private fun phone():RectF {
         val verticalInset=dp(if(coui)12f else 8f)
         val h=(height-2*verticalInset).coerceAtLeast(1f)

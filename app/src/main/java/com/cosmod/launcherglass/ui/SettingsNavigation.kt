@@ -1,15 +1,18 @@
 package com.cosmod.launcherglass.ui
 
-internal enum class SettingsScreen(val tab:Int) {
+internal enum class SettingsScreen(val tab:Int, private val legacyId:Int?=null) {
     HOME(0), MODULE(1), APP(2), COLORS(1), BLUR(1), ICONS(1), FOLDERS(1),
     DOCK(1), WIDGETS(1), DESKTOP(1), WALLPAPERS(1), BEHAVIOR(1), DEVELOPER(2), POSITIONS(1), ANIMATIONS(1), ICON_STUDIO(1), WORKSPACE(1), PERSONALIZATION(1),
-    COUI_GALLERY(2), APP_ICONS(1), APP_ICON_EDITOR(1)
+    // ID 18 belonged to the COUI catalog. Existing activity state still uses 19 and 20.
+    APP_ICONS(1,19), APP_ICON_EDITOR(1,20), APP_SETTINGS(2,21), CONTRIBUTORS(2,22);
+
+    val stateId get()=legacyId ?: ordinal
 }
 
 /** A real history: back from a category or another tab restores the previous screen. */
 internal class SettingsNavigation(saved:IntArray?=null) {
     private val history=ArrayList<SettingsScreen>().apply {
-        saved?.takeLast(32)?.mapNotNull {SettingsScreen.entries.getOrNull(it)}?.let(::addAll)
+        saved?.takeLast(32)?.mapNotNull {id -> SettingsScreen.entries.firstOrNull {it.stateId==id}}?.let(::addAll)
         if(isEmpty())add(SettingsScreen.HOME)
     }
     private var preview:SettingsScreen?=null
@@ -37,5 +40,5 @@ internal class SettingsNavigation(saved:IntArray?=null) {
         history.removeAt(history.lastIndex)
         return true
     }
-    fun save()=history.map {it.ordinal}.toIntArray()
+    fun save()=history.map {it.stateId}.toIntArray()
 }

@@ -88,7 +88,7 @@ object PrefsHelper {
     @Volatile var liquidDistortion=SettingsDefaults.integer(SettingsProvider.KEY_LIQUID_DISTORTION)
     val colorOnly:Boolean get()=blurStyle==SettingsProvider.BLUR_STYLE_COLOR
     @Volatile private var autoIconBackdrop=true
-    val iconBackdropEnabled:Boolean get()=com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,
+    val iconBackdropEnabled:Boolean get()=FeaturePolicy.icons && com.cosmod.launcherglass.util.MaterialMode.needsBackdrop(blurStyle,
         blurEnabled && (autoIconBackdrop || blurStyle==SettingsProvider.BLUR_STYLE_CHRISTMAS))
     val backdropEnabled:Boolean get()=(dockEnabled && DockSettings.needsOwnBackdrop) ||
         (folderBlurEnabled && (FolderSettings.needsTransparentBackdrop || FolderSettings.needsOwnBackdrop)) ||
@@ -258,7 +258,7 @@ object PrefsHelper {
             DesktopGeometry.load(bundle)
 
             val newEnabled = bundle.getBoolean(SettingsProvider.KEY_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_ENABLED))
-            val newIconSnow = if (newEnabled && AutoIconStyle.enabled(bundle, AutoIconStyle.ICON_SNOW))
+            val newIconSnow = if (newEnabled && FeaturePolicy.icons && AutoIconStyle.enabled(bundle, AutoIconStyle.ICON_SNOW))
                 WeatherSnow.load(context) else null
             val autoAppearance=bundle.getInt(AutoIconStyle.ENGINE,AutoIconStyle.DEFAULT_ENGINE)==1
             val newAutoIconBackdrop=!autoAppearance || AutoIconStyle.enabled(bundle,AutoIconStyle.BACKGROUND)
@@ -271,7 +271,7 @@ object PrefsHelper {
             val newFolderBlurEnabled = FeaturePolicy.desktop && bundle.getBoolean(SettingsProvider.KEY_FOLDER_BLUR_ENABLED, SettingsDefaults.boolean(SettingsProvider.KEY_FOLDER_BLUR_ENABLED))
             val newFolderIconsBlurEnabled=locationBlurEnabled && if(autoAppearance)AutoIconStyle.enabled(bundle,AutoIconStyle.FOLDER_ICONS)
                 else bundle.getBoolean(SettingsProvider.KEY_FOLDER_ICONS_BLUR_ENABLED,true)
-            val newDrawerBlurEnabled=locationBlurEnabled && if(autoAppearance)AutoIconStyle.enabled(bundle,AutoIconStyle.DRAWER)
+            val newDrawerBlurEnabled=FeaturePolicy.drawerStyling && locationBlurEnabled && if(autoAppearance)AutoIconStyle.enabled(bundle,AutoIconStyle.DRAWER)
                 else bundle.getBoolean(SettingsProvider.KEY_DRAWER_BLUR_ENABLED,SettingsDefaults.boolean(SettingsProvider.KEY_DRAWER_BLUR_ENABLED))
             val newPhotoWidgetBlur=FeaturePolicy.desktop && bundle.getBoolean(SettingsProvider.KEY_PHOTO_WIDGET_BLUR,false)
             val newClockWidget = WidgetGlassOptions.read(WidgetKind.CLOCK, bundle, FeaturePolicy.desktop)

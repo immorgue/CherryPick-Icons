@@ -11,7 +11,7 @@ if (!source || !distribution || !/^[a-f\d]{40}$/.test(revision ?? '')) {
 }
 const { Marked } = await import(markedModule ? pathToFileURL(resolve(markedModule)).href : 'marked')
 const docs = join(source, 'docs', 'components')
-const destination = fileURLToPath(new URL('../app/src/main/assets/coui/', import.meta.url))
+const destination = fileURLToPath(new URL('../build/coui-catalog/', import.meta.url))
 const demos = await readFile(join(source, 'docs/demo/src/commonMain/kotlin/Demo.kt'), 'utf8')
 const demoIds = new Set([...demos.matchAll(/AvailableComponent\("[^"]+",\s*"([^"]+)"/g)].map(match => match[1]))
 const files = (await readdir(docs)).filter(name => /^[a-z\d]+\.md$/.test(name) && name !== 'index.md')

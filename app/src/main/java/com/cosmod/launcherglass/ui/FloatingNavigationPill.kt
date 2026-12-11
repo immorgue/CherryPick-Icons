@@ -19,7 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.cosmod.launcherglass.R
-import com.google.android.material.color.MaterialColors
+import com.cosmod.launcherglass.ui.kbe.settingsViewColor
 import com.google.android.material.R as M
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -36,7 +36,7 @@ internal class FloatingNavigationPill(
     private val compact=icons==null
     private val last=labels.lastIndex
     private fun dp(n:Int)=(n*resources.displayMetrics.density).roundToInt()
-    private fun color(attr:Int)=MaterialColors.getColor(this,attr)
+    private fun color(attr:Int)=settingsViewColor(context,attr)
     private val inset=dp(if(useCoui)4 else 6)
     private val tabHeight=dp(if(compact)compactHeight else if(useCoui)48 else 56)
     private val glass = if (useCoui && backdrop!=null) UiLiquidGlass(context, backdrop, 999f,

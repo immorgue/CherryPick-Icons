@@ -18,6 +18,13 @@ The COUI settings theme and switch adapt the Apache-2.0 COUI 1.1.0
 CherryPick renders the adapted components using Android Views. The license
 is packaged in `assets/licenses/COUI.txt`.
 
+The new settings interface adapts Kostubet's CPI-KBE-S 2.3 dashboard and
+COUI page scaffold. [Kostubet Topics](https://t.me/KostubetTopics)
+
+The Compose COUI components are built from the Apache-2.0 COUI 2.1.0
+sources bundled with Kostubet's CPI-KBE-S 2.3. See
+[`third_party/COUI`](third_party/COUI) for the source and license.
+
 PixelLauncherEnhanced by Mahmud0808: https://github.com/Mahmud0808/PixelLauncherEnhanced
 
 Thank you to PixelLauncherEnhanced / Mahmud0808 for permission to use the files.

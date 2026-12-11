@@ -56,7 +56,7 @@ object AutoIconPalette {
     fun resolve(context: Context, settings: Bundle, nativeDark: Boolean): IconPalette? {
         if (settings.getInt(AutoIconStyle.ENGINE, AutoIconStyle.DEFAULT_ENGINE) != 1) return null
         val savedLook = AutoIconStyle.value(settings,AutoIconStyle.LOOK)
-        val look = AutoIconStyle.visibleLook(savedLook)
+        val look = AutoIconStyle.visibleLook(savedLook).let {if(it==AutoIconStyle.OFF)AutoIconStyle.DEFAULT else it}
         val theme = AutoIconStyle.value(settings,AutoIconStyle.themeKey(look))
         val dark = savedLook==AutoIconStyle.DARK || when(look) {
             AutoIconStyle.DEFAULT -> AutoIconStyle.defaultDark(theme,nativeDark)

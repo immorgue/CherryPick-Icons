@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "ColorOSLauncherGlass"
 include(":app")
+include(":coui")
+project(":coui").projectDir = file("third_party/COUI")

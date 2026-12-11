@@ -11,13 +11,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.cosmod.launcherglass.R
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.color.MaterialColors
+import com.cosmod.launcherglass.ui.kbe.settingsViewColor
 import com.google.android.material.R as M
 
 /** Wrapping title/supporting text instead of a multi-line button label that can ellipsize. */
 internal class ModeChoiceCard(context:Context,title:String,description:String):MaterialCardView(context) {
     private fun dp(value:Int)=(value*resources.displayMetrics.density+.5f).toInt()
-    private fun color(attribute:Int)=MaterialColors.getColor(this,attribute)
+    private fun color(attribute:Int)=settingsViewColor(context,attribute)
     private val mark=ImageView(context).apply {
         setImageResource(R.drawable.ic_check)
         imageTintList=ColorStateList.valueOf(androidx.core.content.ContextCompat.getColor(context,R.color.ui_control_accent))

@@ -32,6 +32,7 @@ internal object Oxygen16IconSupport {
             override fun beforeHookedMethod(param:MethodHookParam){
                 if(!PrefsHelper.enabled || IconGlassHook.isRecordingNative())return
                 val drawable=param.thisObject as? Drawable ?: return
+                if(!IconGlassHook.mayStyle(drawable))return
                 val canvas=param.args.getOrNull(0) as? Canvas ?: return
                 val bounds=param.args.getOrNull(1) as? Rect ?: return
                 try {

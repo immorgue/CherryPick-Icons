@@ -1,5 +1,25 @@
 # Изменения
 
+## v0.3.4
+
+### Русский
+
+- Новый COUI на базе CPI-KBE-S от Kostubet. Переработаны «Главная», «Твики» и «О приложении». Добавлены поиск по твикам, три темы, выбор языка и инструкция для своих переводов. [Kostubet Topics](https://t.me/KostubetTopics)
+- В Icons появились закреплённые вкладки «Дизайн», «Размытие» и «Другое». Вернулись настройки дизайна и исправлена прокрутка поверх ползунков.
+- Добавлен режим Off для иконок и отдельный выбор оформления для списка приложений.
+- Сокращена повторная отрисовка интерфейса. Подготовка миниатюр папок перенесена в фон.
+
+При включённых цветных точках уведомлений в ONextBox рабочий стол может дёргаться при перелистывании.
+
+### English
+
+- New COUI interface based on Kostubet's CPI-KBE-S. Redesigned Home, Tweaks, and About, with tweak search, three themes, a language picker, and a translation guide. [Kostubet Topics](https://t.me/KostubetTopics)
+- Icons now has pinned Design, Blur, and Other tabs. Icon design controls are back, and vertical scrolling works over sliders.
+- Added an Off mode for icons and a separate app drawer styling selector.
+- Reduced redundant UI rendering and moved folder thumbnail preparation off the main thread.
+
+Home screen scrolling may stutter when Colorful notification dots are enabled in ONextBox.
+
 ## v0.3.3
 
 ### Русский

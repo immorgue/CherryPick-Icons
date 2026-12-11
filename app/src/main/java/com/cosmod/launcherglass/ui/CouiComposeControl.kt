@@ -47,7 +47,12 @@ internal open class CouiComposeControl(context: Context, heightDp: Int) : FrameL
         compose.setContent {
             val dark = forceDark || resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
-            COUITheme(colors = if (dark) darkColorScheme() else lightColorScheme(), content = body)
+            val colors = when {
+                (context as? MainActivity)?.settingsPalette != null && !forceDark -> com.cosmod.launcherglass.ui.kbe.rememberSettingsColorScheme(dark)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            COUITheme(colors = colors, content = body)
         }
     }
 

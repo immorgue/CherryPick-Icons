@@ -432,8 +432,12 @@ internal class ModuleAppearancePreview(
         }
     }
 
-    private fun iconMaterialEnabled() = if (materialSample) materialMode != null || automaticLook != null
-        else b(Keys.KEY_ENABLED) && b(ModuleFeatures.ICONS)
+    private fun iconMaterialEnabled() = when {
+        automaticLook != null -> automaticLook != AutoIconStyle.OFF
+        materialSample -> materialMode != null
+        else -> b(Keys.KEY_ENABLED) && b(ModuleFeatures.ICONS) &&
+            (n(AutoIconStyle.ENGINE) == 0 || AutoIconStyle.visibleLook(n(AutoIconStyle.LOOK)) != AutoIconStyle.OFF)
+    }
 
     private fun drawIconLayers(canvas: Canvas, bounds: RectF, sample: AppearanceIcons.Sample) {
         var processedGlyph = false

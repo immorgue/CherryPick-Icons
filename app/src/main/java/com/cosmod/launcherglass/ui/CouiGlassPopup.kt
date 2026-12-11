@@ -15,7 +15,7 @@ import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.doOnLayout
 import com.cosmod.launcherglass.R
 import com.cosmod.launcherglass.util.IslandSpring
-import com.google.android.material.color.MaterialColors
+import com.cosmod.launcherglass.ui.kbe.settingsViewColor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.google.android.material.R as M
@@ -29,7 +29,7 @@ internal class CouiGlassPopup(
 ) : PopupWindow(context) {
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int) = (density * value).roundToInt()
-    private val ink = MaterialColors.getColor(context, M.attr.colorOnSurface, Color.WHITE)
+    private val ink = settingsViewColor(context, M.attr.colorOnSurface, Color.WHITE)
     private val glass = UiLiquidGlass(context, source, CouiGeometry.POPUP_RADIUS_DP.toFloat())
     private val highlight = View(context).apply {
         background = GradientDrawable().apply {
